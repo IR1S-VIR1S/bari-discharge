@@ -4,7 +4,7 @@
  * logic.js, which build.js copies from the workbook script itself, so phone and sheet always agree. */
 'use strict';
 const APP_VERSION = '1.7';
-const BUILD_ID = 'c1d9c33107e2';
+const BUILD_ID = '711895f72d96';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const PBKDF2_ROUNDS = 210000;
 let S = null;          // decrypted state: { cfg, server, outbox, lastSync, usage }
@@ -200,6 +200,12 @@ async function api(body, ms) {
   } finally { clearTimeout(timer); }
 }
 const PUSH_BATCH = 5;
+// The workbook runs the script the PI last installed; the app updates itself. When the workbook is behind, new features fail there
+// (a new kind of certificate is refused, and phones stop syncing after a layout change), so say so plainly, with the fix.
+const verNo = (v) => s_(v).split('.').reduce((a, x, i) => a + (+x || 0) / Math.pow(1000, i), 0);
+function wbBehind() { return !!(T.wb && T.wb.version && verNo(T.wb.version) < verNo(CFG.VERSION)); }
+function wbBehindMsg() { return 'The workbook is on version ' + ((T.wb && T.wb.version) || 'older') + ' and this app is ' + CFG.VERSION + '. ' + (role() === 'pi' ? 'In the sheet, click ' + CFG.MENU + ' > PI: install update.' : 'Ask the PI to click ' + CFG.MENU + ' > PI: install update in the sheet.') + ' Until then new features and syncing may fail; your entries stay on this phone.'; }
+function wbBanner() { return wbBehind() ? el('div', { class: 'banner bad', id: 'wb-behind' }, wbBehindMsg()) : null; }
 async function sync() {
   if (!S || T.syncing) return;
   if (!navigator.onLine) { T.syncError = 'offline'; paintSync(); return; }
@@ -214,6 +220,8 @@ async function sync() {
       await saveState(); still();
       if (lost) toast('The PI cleared the test records: ' + lost + ' unsent change(s) on this phone were dropped.');
     }
+    if (hi.ok) T.wb = { version: s_(hi.version), schema: Number(hi.schema) };
+    if (hi.ok && Number(hi.schema) < CFG.SCHEMA_VER) throw new Error(wbBehindMsg());
     if (hi.ok && Number(hi.schema) !== CFG.SCHEMA_VER) throw new Error('The app and the workbook are different versions. Close the app and open it again while online. Your entries are kept.');
     const pending = S.outbox.filter((c) => c.status === 'pending');
     for (let i = 0; i < pending.length; i += PUSH_BATCH) {
@@ -1171,7 +1179,7 @@ function certScreen(p) {
   const starts = walk ? [['Day of examination', exam], ['Day before', addDays_(exam, -1)], ['2 days before', addDays_(exam, -2)]] : [['Date of admission', adm], ['Date of operation', s_(r.op_date)], ['Date of discharge', dis], ['Today', today]];
   const para = walk ? 0 : +s_(r.para) || 0;
   const consultants = ((S.server && S.server.staff) || []).filter((x) => x.role === 'consultant');
-  return el('div', { class: 'page form' }, topBar(t === 'E' ? 'Pre-employment fitness' : t === 'T' ? 'Travel prescription' : walk ? 'Walk-in certificate' : 'Issue a certificate', { back: true }), el('main', null,
+  return el('div', { class: 'page form' }, wbBanner(), topBar(t === 'E' ? 'Pre-employment fitness' : t === 'T' ? 'Travel prescription' : walk ? 'Walk-in certificate' : 'Issue a certificate', { back: true }), el('main', null,
     walk ? el('div', { class: 'card', id: 'c-patient' }, el('h2', null, 'Patient'),
       el('div', { class: 'lab' }, 'Title'), chipRow('title', TITLES.map((x) => [x, x]), v.title, (x) => { v.title = x || 'Mrs'; v.guardian_rel = ''; if (/^(Mr|Master)$/.test(v.title) && v.ctype === 'M') v.ctype = 'R'; again(); }),
       el('label', { class: 'lab', for: 'c-name' }, 'Name'), input('patient', 'c-name', { max: '60', cap: 'words', ph: 'as on her or his ID card or school record' }),
@@ -1211,10 +1219,10 @@ function certScreen(p) {
         const btn = $('#cert-issue'); if (btn) { btn.disabled = true; btn.textContent = 'Issuing…'; }
         const vals = Object.assign({ ds_uid: walk ? '' : r.uid }, v, walk && t !== 'M' ? { birth_date: '' } : {}, { kit: undefined, pe: undefined, quick: undefined, meds: t === 'T' ? rxMedsOf(v.kit) : '', exam: t === 'E' ? peExamOf(v.pe) : '' });
         api({ op: 'cert_issue', token: S.cfg.token, cuid: T.cert.cuid, values: vals, by: S.cfg.name }).then(async (x) => {
-          if (!x.ok) { toast(x.error); render(); return; }
+          if (!x.ok) { render(); modal('Not issued', el('div', null, el('p', null, x.error + '.'), wbBehind() || /kind of certificate|bad request/.test(s_(x.error)) ? el('p', null, wbBehindMsg()) : null), [['OK', null, 'primary']]); return; }
           S.server.certs = (S.server.certs || []).filter((y) => y.cert_no !== x.cert.cert_no).concat([x.cert]);
           await saveState(); T.cert = null; T.nav.pop(); go('certpdf', { cert: x.cert.cert_no }); toast(x.cert.cert_no + ' issued');
-        }).catch((e) => { toast('Not issued: ' + e.message); render(); });
+        }).catch((e) => { render(); modal('Not issued', el('p', null, 'No answer from the workbook (' + e.message + '). Nothing was issued; try again with a signal.'), [['OK', null, 'primary']]); });
       }, 'primary']]);
     } }, icon('certplus'), t === 'T' ? ' Issue prescription' : ' Issue certificate')));
 }
@@ -1319,7 +1327,8 @@ function certsScreen() {
     return el('section', { class: 'card', id: 'cert-list' }, el('h2', null, (qq.length < 2 ? 'Issued (' : 'Found (') + h.length + ')'),
       h.length ? h.map((c) => certLine(c, true)) : el('p', { class: 'muted small' }, all.length ? 'None match.' : 'No certificates yet.'));
   }
-  return el('div', { class: 'page' }, topBar('Certificates'), el('main', null,
+  return el('div', { class: 'page' }, topBar('Certificates'), el('main', null, wbBanner(),
+    el('div', { class: 'small muted', id: 'cert-fresh' }, (S.server && S.server.at ? 'List from the workbook at ' + new Date(S.server.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not yet loaded from the workbook') + (T.syncError ? ' | last sync failed: ' + T.syncError : '') + ' ', el('button', { class: 'chip', type: 'button', id: 'cert-refresh', onclick: async () => { await sync(); render(); } }, 'Refresh')),
     el('p', { class: 'small muted' }, can('certify') ? 'Walk-in, at the bottom, is for a patient seen in the OPD. For an admitted patient, open her final summary and use its Certificate button: the dates come from her admission.' : 'Only a consultant can issue certificates. You can print and send any of these.'),
     can('certify') ? el('div', { class: 'perow' }, el('button', { class: 'btn primary', type: 'button', id: 'pe-quick-new', onclick: () => go('cert', { walk: true, pe: true, quick: true }) }, icon('certplus'), ' Pre-employment (quick)'), el('button', { class: 'btn', type: 'button', id: 'pe-new', onclick: () => go('cert', { walk: true, pe: true }) }, ' Full form')) : null,
     can('certify') ? el('button', { class: 'btn', type: 'button', id: 'rx-new', onclick: () => go('cert', { walk: true, rx: true }) }, icon('certplus'), ' Travel prescription') : null,
