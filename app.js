@@ -4,7 +4,7 @@
  * logic.js, which build.js copies from the workbook script itself, so phone and sheet always agree. */
 'use strict';
 const APP_VERSION = '1.7';
-const BUILD_ID = 'd6e7fceeebf3';
+const BUILD_ID = 'db0b21b77ca1';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const PBKDF2_ROUNDS = 210000;
 let S = null;          // decrypted state: { cfg, server, outbox, lastSync, usage }
@@ -1060,7 +1060,7 @@ function fuSheet(uid) {
 // certificate and gives it a verification code; a wrong certificate is withdrawn (with a reason) and a new one issued, never edited.
 function certsOf(uid) { return ((S.server && S.server.certs) || []).filter((c) => c.ds_uid === uid).sort((a, b) => (b.cert_no || '').localeCompare(a.cert_no || '')); }
 function certLine(c, who) {
-  const t = codeLabel2_(CTYPES, c.ctype), per = c.ctype === 'T' ? c.destination + (c.from_date ? ', ' + dmy(c.from_date) + (c.to_date ? ' to ' + dmy(c.to_date) : '') : '') + ' | ' + rxMeds_(c).length + ' medicines' : c.ctype === 'F' ? 'from ' + dmy(c.from_date) : dmy(c.from_date) + ' to ' + dmy(c.to_date) + ' (' + certDays_(c) + ' days)';
+  const t = codeLabel2_(CTYPES, c.ctype), per = c.ctype === 'E' ? (c.post ? c.post + ' | ' : '') + codeLabel2_(PE_OUTCOME, c.outcome) + ', examined ' + dmy(c.exam_date) : c.ctype === 'T' ? c.destination + (c.from_date ? ', ' + dmy(c.from_date) + (c.to_date ? ' to ' + dmy(c.to_date) : '') : '') + ' | ' + rxMeds_(c).length + ' medicines' : c.ctype === 'F' ? 'from ' + dmy(c.from_date) : dmy(c.from_date) + ' to ' + dmy(c.to_date) + ' (' + certDays_(c) + ' days)';
   return el('div', { class: 'certrow' + (c.status === 'W' ? ' gone' : ''), 'data-cert': c.cert_no },
     el('div', { class: 'main' }, el('b', null, c.cert_no + '  ' + t), who ? el('div', null, (c.title ? c.title + ' ' : '') + c.patient + (c.ds_no ? ' (' + c.ds_no + ')' : ' (walk-in)')) : null, el('div', { class: 'small muted' }, 'Issued ' + dmy(c.issued_on) + ' | ' + per + (c.ctype === 'A' ? ' | ' + c.attendant : '') + (c.status === 'W' ? ' | withdrawn: ' + c.withdraw_reason : ''))),
     el('button', { class: 'chip', type: 'button', onclick: () => shareCert(c) }, 'PDF'),
@@ -1102,13 +1102,14 @@ function certScreen(p) {
   const walk = !!p.walk, r = walk ? null : record(p.uid);
   if (!walk && (!r || r.status !== 'F')) return el('div', { class: 'page' }, topBar('Certificate', { back: true }), el('main', null, el('p', null, 'Certificates are issued from final summaries.')));
   if (!can('certify')) return el('div', { class: 'page' }, topBar('Certificate', { back: true }), el('main', null, el('p', null, 'Only a consultant can issue certificates.')));
-  const key = (walk ? 'walk-in' : p.uid) + (p.rx ? ':rx' : '') + (p.for ? ':' + p.for : ''), today = dayIso(0);
+  const key = (walk ? 'walk-in' : p.uid) + (p.rx ? ':rx' : '') + (p.pe ? ':pe' : '') + (p.for ? ':' + p.for : ''), today = dayIso(0);
   if (!T.cert || T.cert.key !== key) {
     const mine = ((S.server && S.server.staff) || []).filter((x) => x.role === 'consultant' && normName(x.name) === normName(S.cfg.name))[0];
     T.cert = { key, cuid: rid(), v: walk
       ? { ctype: 'R', purpose: 'W', title: 'Mrs', patient: '', guardian: '', age: '', exam_date: today, from_date: today, to_date: '', show_dx: 'N', dx: '', advice: '', addressed_to: '', birth_date: '', doctor: mine ? mine.name : '' }
       : { ctype: 'R', purpose: 'W', from_date: s_(r.admit_date), to_date: '', exam_date: s_(r.discharge_date), show_dx: 'N', dx: s_(r.final_diagnoses).split('\n')[0], advice: '', attendant: s_(r.father_husband), relation: 'Husband', addressed_to: '' } };
-    Object.assign(T.cert.v, { destination: '', passport: '', allergies: '', pregnant: 'N', kit: rxKit() });
+    Object.assign(T.cert.v, { destination: '', passport: '', allergies: '', pregnant: 'N', kit: rxKit(), cnic: '', id_mark: '', post: '', outcome: '', restrictions: '', pe: peBlank() });
+    if (p.pe) Object.assign(T.cert.v, { ctype: 'E', title: 'Mr' });
     if (p.rx) Object.assign(T.cert.v, { ctype: 'T', from_date: '', to_date: '' }, p.pre || {});
   }
   const v = T.cert.v, adm = walk ? '' : s_(r.admit_date), dis = walk ? '' : s_(r.discharge_date);
@@ -1116,8 +1117,8 @@ function certScreen(p) {
   const again = () => { const yy = window.scrollY; render(); window.scrollTo(0, yy); };
   const preview = el('div', { class: 'certprev', id: 'cert-prev' }), msg = el('div', { class: 'msg', id: 'cert-msg' });
   const draft = () => Object.assign(walk ? { cert_no: 'MC-new', ds_uid: '', issued_on: today } : { cert_no: 'MC-new', ds_uid: r.uid, patient: r.name, title: code_(r.marital) === 'S' ? 'Ms' : 'Mrs', guardian: r.father_husband, age: r.age, admit_date: adm, discharge_date: dis, birth_date: birth, issued_on: today, doctor: r.consultant }, v,
-    v.ctype === 'F' ? { to_date: v.from_date } : {}, v.ctype === 'A' ? { show_dx: 'N', advice: '' } : {}, walk && v.ctype !== 'M' ? { birth_date: '' } : {}, { meds: v.ctype === 'T' ? rxMedsOf(v.kit) : '' });
-  function paintCert() { const c = draft(), bad = certProblems_(c); preview.replaceChildren(...certText_(c).map((t) => el('p', null, t)), ...(c.ctype === 'T' ? rxLines_(c).map((t) => el('p', { class: 'rxline' }, t)).concat(rxCautions_(c).map((t) => el('p', { class: 'small muted' }, '• ' + t))) : [])); msg.textContent = bad ? 'To issue: ' + bad : ''; }
+    v.ctype === 'F' ? { to_date: v.from_date } : {}, v.ctype === 'A' ? { show_dx: 'N', advice: '' } : {}, walk && v.ctype !== 'M' ? { birth_date: '' } : {}, { meds: v.ctype === 'T' ? rxMedsOf(v.kit) : '', exam: v.ctype === 'E' ? peExamOf(v.pe) : '' });
+  function paintCert() { const c = draft(), bad = certProblems_(c); const ps = certText_(c).map((t) => el('p', null, t)); if (c.ctype === 'E') ps.splice(1, 0, el('p', { class: 'rxline' }, peFindings_(c).map((x) => x[0] + ': ' + x[1]).join('; ') + '.')); preview.replaceChildren(...ps, ...(c.ctype === 'T' ? rxLines_(c).map((t) => el('p', { class: 'rxline' }, t)).concat(rxCautions_(c).map((t) => el('p', { class: 'small muted' }, '• ' + t))) : [])); msg.textContent = bad ? 'To issue: ' + bad : ''; }
   const set = (k, x, redraw) => { v[k] = x; if (redraw) again(); else paintCert(); };
   paintCert();
   const date = (k, label, chips) => {
@@ -1128,12 +1129,12 @@ function certScreen(p) {
   const span = (days) => el('div', { class: 'chips', id: 'c-span' }, days.map((n) => el('button', { class: 'chip', type: 'button', onclick: () => { if (dayNo_(v.from_date) === null) { toast('Choose the first day'); return; } set('to_date', addDays_(v.from_date, n - 1), true); } }, n + (n === 1 ? ' day' : ' days'))));
   const input = (k, id, o) => { const i = el(o.area ? 'textarea' : 'input', Object.assign({ id, value: v[k] || '' }, o.area ? { rows: '2' } : { type: 'text', maxlength: o.max || '120' }, o.ph ? { placeholder: o.ph } : {}, o.cap ? { autocapitalize: o.cap } : {}, o.mode ? { inputmode: o.mode } : {})); i.addEventListener('input', () => set(k, i.value)); return i; };
   const t = v.ctype, male = /^(Mr|Master)$/.test(v.title || ''), she = male ? 'he' : 'she';
-  const kinds = walk ? CTYPES.filter((x) => x[0] !== 'A' && !(male && x[0] === 'M')) : CTYPES;
+  const kinds = walk ? CTYPES.filter((x) => x[0] !== 'A' && !(male && x[0] === 'M')) : CTYPES.filter((x) => x[0] !== 'E');
   const exam = s_(v.exam_date) || today;
   const starts = walk ? [['Day of examination', exam], ['Day before', addDays_(exam, -1)], ['2 days before', addDays_(exam, -2)]] : [['Date of admission', adm], ['Date of operation', s_(r.op_date)], ['Date of discharge', dis], ['Today', today]];
   const para = walk ? 0 : +s_(r.para) || 0;
   const consultants = ((S.server && S.server.staff) || []).filter((x) => x.role === 'consultant');
-  return el('div', { class: 'page form' }, topBar(t === 'T' ? 'Travel prescription' : walk ? 'Walk-in certificate' : 'Issue a certificate', { back: true }), el('main', null,
+  return el('div', { class: 'page form' }, topBar(t === 'E' ? 'Pre-employment fitness' : t === 'T' ? 'Travel prescription' : walk ? 'Walk-in certificate' : 'Issue a certificate', { back: true }), el('main', null,
     walk ? el('div', { class: 'card', id: 'c-patient' }, el('h2', null, 'Patient'),
       el('div', { class: 'lab' }, 'Title'), chipRow('title', TITLES.map((x) => [x, x]), v.title, (x) => { v.title = x || 'Mrs'; if (/^(Mr|Master)$/.test(v.title) && v.ctype === 'M') v.ctype = 'R'; again(); }),
       el('label', { class: 'lab', for: 'c-name' }, 'Name'), input('patient', 'c-name', { max: '60', cap: 'words', ph: 'as on her or his ID card or school record' }),
@@ -1144,23 +1145,24 @@ function certScreen(p) {
       : null,
     el('div', { class: 'card' }, walk ? null : el('div', { class: 'small muted' }, r.ds_no + ' | ' + r.name + ' | admitted ' + dmy(adm) + ', discharged ' + dmy(dis)),
       el('div', { class: 'lab' }, 'Kind of certificate'), chipRow('ctype', kinds, t, (x) => set('ctype', x || 'R', true)),
-      t === 'T' ? null : [el('div', { class: 'lab' }, 'For'), chipRow('purpose', PURPOSES, v.purpose, (x) => set('purpose', x || 'W')),
+      t === 'T' || t === 'E' ? null : [el('div', { class: 'lab' }, 'For'), chipRow('purpose', PURPOSES, v.purpose, (x) => set('purpose', x || 'W')),
       el('label', { class: 'lab', for: 'c-to' }, 'Addressed to (optional)'), input('addressed_to', 'c-to', { ph: 'e.g. The Principal, ABC School. Blank: To whom it may concern' })]),
+    t === 'E' ? peCards(v, { set, again, input }) : null,
     t === 'T' ? rxCards(v, { set, again, input, date, today, female: !male, r: walk ? null : r }) : null,
     t === 'A' ? el('div', { class: 'card' }, el('label', { class: 'lab', for: 'c-att' }, 'Attendant’s name'), input('attendant', 'c-att', { max: '60', cap: 'words' }),
       el('div', { class: 'lab' }, 'Relation to the patient'), chipRow('rel', RELATIONS.map((x) => [x, x]), v.relation, (x) => set('relation', x))) : null,
-    t === 'T' ? null : el('div', { class: 'card' },
+    t === 'T' || t === 'E' ? null : el('div', { class: 'card' },
       t === 'F' ? date('from_date', 'Fit to resume from', walk ? [['Today', today], ['Tomorrow', addDays_(today, 1)], ['In 1 week', addDays_(today, 7)]] : [['Day after discharge', addDays_(dis, 1)], ['Today', today], ['In 2 weeks', addDays_(today, 14)], ['6 weeks after the birth', birth ? addDays_(birth, 42) : '']])
         : [date('from_date', 'First day', t === 'A' ? starts.slice(0, 1) : starts), date('to_date', 'Last day', t === 'A' ? [['Date of discharge', dis]] : []),
           t === 'R' ? span([1, 2, 3, 5, 7, 10, 14, 21]) : t === 'M' ? el('div', null, span([84, 90, 120, 180]), el('div', { class: 'hint' }, 'The federal Maternity and Paternity Leave Act 2023 gives 180, 120 or 90 days for a first, second or third birth' + (para ? ' (here Para ' + para + ')' : '') + '; most provincial employers give 12 weeks (84 days). Check what her employer follows.')) : null,
           walk ? el('div', { class: 'hint' }, 'A walk-in certificate may start at most ' + WALKIN_BEFORE + ' days before the examination, from the history ' + she + ' gives.') : null],
       walk && t === 'M' ? date('birth_date', 'Date she gave birth (blank if not yet)', [['Today', today], ['Yesterday', addDays_(today, -1)]]) : null,
       t !== 'A' && !walk ? date('exam_date', 'Date she was examined', [['Date of discharge', dis], ['Today', today]]) : null),
-    t !== 'A' && t !== 'T' ? el('div', { class: 'card' }, el('div', { class: 'lab' }, 'Diagnosis'),
+    !/[ATE]/.test(t) ? el('div', { class: 'card' }, el('div', { class: 'lab' }, 'Diagnosis'),
       el('button', { class: 'chip box' + (v.show_dx === 'Y' ? ' on' : ''), type: 'button', id: 'c-dx-ok', role: 'checkbox', 'aria-checked': v.show_dx === 'Y' ? 'true' : 'false', onclick: () => set('show_dx', v.show_dx === 'Y' ? 'N' : 'Y', true) }, (v.show_dx === 'Y' ? '☑' : '☐') + ' The patient agrees to show the diagnosis'),
       el('div', { class: 'hint' }, 'Without agreement the certificate says "a medical condition". Employers and schools do not need the diagnosis.'),
       v.show_dx === 'Y' ? input('dx', 'c-dx', { max: '200' }) : null) : null,
-    t !== 'A' && t !== 'T' ? el('div', { class: 'card' }, el('label', { class: 'lab', for: 'c-adv' }, 'Advice for the employer or school (optional)'), input('advice', 'c-adv', { area: true }),
+    !/[ATE]/.test(t) ? el('div', { class: 'card' }, el('label', { class: 'lab', for: 'c-adv' }, 'Advice for the employer or school (optional)'), input('advice', 'c-adv', { area: true }),
       el('div', { class: 'chips' }, CERT_ADVICE.filter((x) => !(male && /Breastfeeding/.test(x))).map((x) => el('button', { class: 'chip q', type: 'button', onclick: () => set('advice', (s_(v.advice) ? s_(v.advice) + '\n' : '') + x, true) }, x)))) : null,
     el('section', { class: 'card' }, el('h2', null, 'It will read'), preview, msg)),
     el('div', { class: 'actbar' }, el('button', { class: 'btn primary', type: 'button', id: 'cert-issue', onclick: () => {
@@ -1169,7 +1171,7 @@ function certScreen(p) {
       if (!navigator.onLine) { toast('Issuing a certificate needs a signal: the workbook numbers it.'); return; }
       modal(t === 'T' ? 'Issue this prescription?' : 'Issue this certificate?', el('p', null, 'It is numbered and signed in the consultant’s name, and cannot be edited afterwards. A mistake is withdrawn and a new certificate issued.'), [['Cancel', null], ['Issue', () => {
         const btn = $('#cert-issue'); if (btn) { btn.disabled = true; btn.textContent = 'Issuing…'; }
-        const vals = Object.assign({ ds_uid: walk ? '' : r.uid }, v, walk && t !== 'M' ? { birth_date: '' } : {}, { kit: undefined, meds: t === 'T' ? rxMedsOf(v.kit) : '' });
+        const vals = Object.assign({ ds_uid: walk ? '' : r.uid }, v, walk && t !== 'M' ? { birth_date: '' } : {}, { kit: undefined, pe: undefined, meds: t === 'T' ? rxMedsOf(v.kit) : '', exam: t === 'E' ? peExamOf(v.pe) : '' });
         api({ op: 'cert_issue', token: S.cfg.token, cuid: T.cert.cuid, values: vals, by: S.cfg.name }).then(async (x) => {
           if (!x.ok) { toast(x.error); render(); return; }
           S.server.certs = (S.server.certs || []).filter((y) => y.cert_no !== x.cert.cert_no).concat([x.cert]);
@@ -1178,6 +1180,44 @@ function certScreen(p) {
         }).catch((e) => { toast('Not issued: ' + e.message); render(); });
       }, 'primary']]);
     } }, icon('certplus'), t === 'T' ? ' Issue prescription' : ' Issue certificate')));
+}
+// Pre-employment fitness: the examination, kept as one value per PE_EXAM line. Height is typed in feet and inches and printed with centimetres too.
+function peBlank() { return { ft: '', inch: '', weight: '', bp: '', pulse: '', vision: '6/6, 6/6', near: 'N6 both eyes', glasses: 'Not worn', colour: 'Normal (Ishihara)', hearing: 'Normal', systemic: 'No abnormality found', hbsag: '', hcv: '', cbc: '', sugar: '', urine: '', cxr: '', group: '' }; }
+function peHeight(x) { const ft = +x.ft || 0, inch = +x.inch || 0; if (!ft) return ''; const cm = Math.round((ft * 12 + inch) * 2.54); return ft + ' ft ' + inch + ' in (' + cm + ' cm)'; }
+function peBmi(x) { const m = ((+x.ft || 0) * 12 + (+x.inch || 0)) * 0.0254, kg = parseFloat(x.weight); return m > 1 && kg > 20 ? (kg / (m * m)).toFixed(1) : ''; }
+function peExamOf(x) {
+  if (!x) return '';
+  const val = { height: peHeight(x), weight: s_(x.weight) ? s_(x.weight).replace(/\s*kg$/i, '') + ' kg' : '', bmi: peBmi(x), bp: s_(x.bp) ? s_(x.bp).replace(/\s*mmhg$/i, '') + ' mmHg' : '', pulse: s_(x.pulse) ? s_(x.pulse).replace(/\s*\/\s*min$/i, '') + '/min' : '' };
+  return PE_EXAM.map((k) => [k[1].replace('*', ''), k[0] in val ? val[k[0]] : s_(x[k[0]]).replace(/\|/g, '/')]).filter((p) => p[1]).map((p) => p[0] + ' | ' + p[1]).join('\n');
+}
+function peCards(v, o) {
+  const x = v.pe, f = (k, label, a) => { a = a || {}; const i = el('input', Object.assign({ type: 'text', id: 'pe-' + k, value: x[k] || '', maxlength: a.max || '60' }, a.mode ? { inputmode: a.mode } : {}, a.ph ? { placeholder: a.ph } : {})); i.addEventListener('input', () => { x[k] = i.value; o.set('pe', x); const h = $('#pe-bmi'); if (h && /ft|inch|weight/.test(k)) h.textContent = peHeight(x) ? peHeight(x) + (peBmi(x) ? ', BMI ' + peBmi(x) : '') : 'BMI is worked out from height and weight.'; }); return el('div', { class: 'pef' + (a.half ? ' half' : '') }, el('label', { class: 'lab', for: 'pe-' + k }, label), i); };
+  const pick = (k, label, opts) => el('div', { class: 'pef' }, el('div', { class: 'lab' }, label), chipRow('pe-' + k, opts.map((y) => [y, y]), x[k], (y) => { x[k] = y || ''; o.again(); }));
+  const cnic = o.input('cnic', 'pe-cnic', { max: '15', mode: 'numeric', ph: '35202-1234567-1' });
+  cnic.addEventListener('input', () => { const d = cnic.value.replace(/\D/g, '').slice(0, 13), t = d.length > 12 ? d.slice(0, 5) + '-' + d.slice(5, 12) + '-' + d.slice(12) : d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d; if (t !== cnic.value) { cnic.value = t; o.set('cnic', t); } });
+  const NEG = ['Non-reactive', 'Reactive', 'Not done'];
+  return [
+    el('div', { class: 'card', id: 'pe-job' }, el('h2', null, 'Candidate and post'),
+      el('label', { class: 'lab', for: 'pe-cnic' }, 'CNIC or B-form number'), cnic,
+      el('label', { class: 'lab', for: 'pe-mark' }, 'Identification mark (optional)'), o.input('id_mark', 'pe-mark', { max: '80', ph: 'e.g. mole on the left cheek' }),
+      el('label', { class: 'lab', for: 'pe-post' }, 'Post applied for (optional)'), o.input('post', 'pe-post', { max: '80', cap: 'words', ph: 'e.g. Staff nurse' }),
+      el('label', { class: 'lab', for: 'c-to' }, 'Employer (optional)'), o.input('addressed_to', 'c-to', { max: '120', cap: 'words', ph: 'e.g. Services Hospital, Lahore. Blank: To whom it may concern' })),
+    el('div', { class: 'card', id: 'pe-exam' }, el('h2', null, 'Examination'),
+      el('div', { class: 'perow' }, f('ft', 'Height: feet', { mode: 'numeric', max: '1', half: true }), f('inch', 'inches', { mode: 'numeric', max: '2', half: true }), f('weight', 'Weight (kg)', { mode: 'decimal', max: '5', half: true })),
+      el('div', { class: 'hint', id: 'pe-bmi' }, peHeight(x) ? peHeight(x) + (peBmi(x) ? ', BMI ' + peBmi(x) : '') : 'BMI is worked out from height and weight.'),
+      el('div', { class: 'perow' }, f('bp', 'BP (mmHg)', { max: '9', ph: '120/80', half: true }), f('pulse', 'Pulse (/min)', { mode: 'numeric', max: '3', half: true })),
+      pick('vision', 'Distant vision (R / L)', ['6/6, 6/6', '6/9, 6/9', '6/12, 6/12']), f('vision', 'or type', { max: '40' }),
+      pick('near', 'Near vision', ['N6 both eyes', 'N8 both eyes']), pick('glasses', 'Glasses', ['Not worn', 'Worn for distance', 'Worn for reading']),
+      pick('colour', 'Colour vision', ['Normal (Ishihara)', 'Defective']), pick('hearing', 'Hearing', ['Normal', 'Impaired: right', 'Impaired: left']),
+      f('systemic', 'General and systemic examination', { max: '120' }),
+      el('div', { class: 'chips' }, ['No abnormality found', 'Chest clear, heart sounds normal, abdomen soft, no hernia', 'No deformity of limbs or spine'].map((y) => el('button', { class: 'chip q', type: 'button', onclick: () => { x.systemic = y; o.again(); } }, y)))),
+    el('div', { class: 'card', id: 'pe-tests' }, el('h2', null, 'Investigations (as needed)'),
+      pick('hbsag', 'HBsAg', NEG), pick('hcv', 'Anti-HCV', NEG), pick('cbc', 'Blood CP', ['Normal', 'Abnormal']), f('sugar', 'Blood sugar, random (mg/dL)', { max: '20', mode: 'decimal' }),
+      pick('urine', 'Urine D/R', ['Normal', 'Abnormal']), pick('cxr', 'Chest X-ray', ['Normal', 'Abnormal', 'Not done']), pick('group', 'Blood group', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])),
+    el('div', { class: 'card', id: 'pe-result' }, el('h2', null, 'Result'),
+      chipRow('pe-out', PE_OUTCOME, v.outcome, (y) => o.set('outcome', y || '', true)),
+      v.outcome === 'R' || v.outcome === 'U' ? [el('label', { class: 'lab', for: 'pe-res' }, v.outcome === 'R' ? 'Restriction' : 'Reason (optional, printed)'), o.input('restrictions', 'pe-res', { max: '200', ph: v.outcome === 'R' ? 'e.g. no night shifts for 3 months' : 'e.g. uncontrolled hypertension' })] : null,
+      el('div', { class: 'hint' }, 'A reactive hepatitis test or other finding does not decide the result by itself: the result is your opinion for this post.'))];
 }
 // Travel prescription: the standard kit (TRAVEL_KIT, in the workbook script) ticked by default; each line can be unticked, edited or added to.
 function rxKit() { return TRAVEL_KIT.map((k) => ({ on: true, b: k[0], g: k[1], s: k[2], q: k[3], u: k[4], p: k[5] === 'P' })); }
@@ -1239,6 +1279,7 @@ function certsScreen() {
   }
   return el('div', { class: 'page' }, topBar('Certificates'), el('main', null,
     el('p', { class: 'small muted' }, can('certify') ? 'Walk-in, at the bottom, is for a patient seen in the OPD. For an admitted patient, open her final summary and use its Certificate button: the dates come from her admission.' : 'Only a consultant can issue certificates. You can print and send any of these.'),
+    can('certify') ? el('button', { class: 'btn', type: 'button', id: 'pe-new', onclick: () => go('cert', { walk: true, pe: true }) }, icon('certplus'), ' Pre-employment fitness') : null,
     can('certify') ? el('button', { class: 'btn', type: 'button', id: 'rx-new', onclick: () => go('cert', { walk: true, rx: true }) }, icon('certplus'), ' Travel prescription') : null,
     box, certList()), bottomNav('certs'));
 }
@@ -1490,6 +1531,38 @@ function buildPdf(r, imgs) {
     T_(M + 10, y - 12, RX_NOTE.slice(0, cut), nf, true);
     lw.forEach((l, k) => T_(M + 10, y - 12 - (k + 1) * (nf + 2.5), l, nf, false));
     y -= lh + 20;
+  } else if (r._cert && r._cert.ctype === 'E') {         // pre-employment fitness: candidate and CNIC, the letter, the findings in two columns, the result, the note
+    const c = r._cert, f = peFindings_(c);
+    const cell = (x, yy, w, label, val) => { ops.push('q 0.72 G 0.7 w'); rect(x, yy - 32, w, 32); ops.push('Q'); Tk(x + 6, yy - 11, label, 7, true, GREY); T_(x + 6, yy - 24.5, wrap(val, 10.5, w - 12)[0] || '', 10.5, false); };
+    [[[0.4, 'CANDIDATE', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, /^(Mr|Ms|Miss)$/.test(c.title) ? 'FATHER’S NAME' : 'HUSBAND’S / FATHER’S NAME', c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]],
+      [[0.3, 'CNIC / B-FORM NO.', c.cnic], [0.48, 'POST APPLIED FOR', c.post || '-'], [0.22, 'EXAMINED ON', dmy_(c.exam_date)]]]
+      .forEach((row) => { let x = M; row.forEach((b) => { cell(x, y, b[0] * CW, b[1], b[2] || ''); x += b[0] * CW; }); y -= 32; });
+    y -= 22; T_(M, y, s_(c.addressed_to) ? 'To: ' + c.addressed_to : 'To whom it may concern', 10.5, true); y -= 18;
+    const paras = certText_(c), say = (para) => { wrap(para, 10.5, CW).forEach((l) => { T_(M, y, l, 10.5, false); y -= 14.5; }); y -= 4; };
+    say(paras[0]);
+    y -= 4; fill(M, y - 16, CW, 16, TINT); Tk(M + 6, y - 11, 'EXAMINATION AND INVESTIGATIONS', 7, true, GREY); y -= 16;
+    const half = (CW - 12) / 2, LW = 0.46 * half, rows = Math.ceil(f.length / 2);
+    for (let i = 0; i < rows; i++) {
+      const pair = [f[i], f[i + rows]].filter(Boolean), ls = pair.map((p) => wrap(p[1], 9, half - LW - 6)), lb = pair.map((p) => wrap(p[0], 8, LW - 10, true));
+      const rh = Math.max(...ls.concat(lb).map((l) => l.length)) * 11 + 6;
+      need(rh);
+      pair.forEach((p, k) => { const x0 = M + k * (half + 12); lb[k].forEach((l, j) => Tk(x0 + 4, y - 11 - j * 11, l, 8, true, GREY)); ls[k].forEach((l, j) => T_(x0 + LW, y - 11 - j * 11, l, 9, false)); });
+      ops.push('q 0.85 G 0.5 w'); lineH(M, y - rh, PW - M); ops.push('Q');
+      y -= rh;
+    }
+    y -= 18;
+    paras.slice(1).forEach(say);
+    const res = codeLabel2_(PE_OUTCOME, c.outcome), tone = c.outcome === 'U' ? '0.98 0.9 0.9' : '0.9 0.97 0.92';
+    need(26); ops.push('q ' + tone + ' rg ' + M + ' ' + (y - 22).toFixed(2) + ' ' + CW + ' 22 re f Q');
+    T_(M + 10, y - 15, 'RESULT: ' + res.toUpperCase() + (c.outcome === 'R' && s_(c.restrictions) ? ' (' + c.restrictions + ')' : ''), 10.5, true);
+    y -= 34;
+    const cut = PE_NOTE.indexOf('. ') + 1, lw = wrap(PE_NOTE.slice(cut).trim(), 8.5, CW - 20), lh = (lw.length + 1) * 11 + 14;
+    need(lh);
+    ops.push('q 0.99 0.96 0.86 rg ' + M + ' ' + (y - lh).toFixed(2) + ' ' + CW + ' ' + lh + ' re f 0.6 0.45 0 RG 0.8 w ' + M + ' ' + (y - lh).toFixed(2) + ' ' + CW + ' ' + lh + ' re S Q');
+    T_(M + 10, y - 13, PE_NOTE.slice(0, cut), 8.5, true);
+    lw.forEach((l, k) => T_(M + 10, y - 24 - k * 11, l, 8.5, false));
+    y -= lh;
+    y = Math.min(y - 24, M + SIG + 140);
   } else if (r._cert) {                                  // a medical certificate: the patient line, the certificate's paragraphs, then the signature
     const c = r._cert, n = certDays_(c);
     const cell = (x, yy, w, label, val) => { ops.push('q 0.72 G 0.7 w'); rect(x, yy - 32, w, 32); ops.push('Q'); Tk(x + 6, yy - 11, label, 7, true, GREY); T_(x + 6, yy - 24.5, wrap(val, 10.5, w - 12)[0] || '', 10.5, false); };

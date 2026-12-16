@@ -41,8 +41,10 @@
       const tips = el('section', 'card', el('h2', null, 'Before you accept it'), el('ul', 'tips',
         el('li', null, 'Every detail above must match the paper exactly. A different name or date means the paper was altered.'),
         el('li', null, 'This page must open at ir1s-vir1s.github.io. The hospital never asks for a password, card or payment here.'),
-        d.kind === 'certificate' ? el('li', null, 'This certificate is for leave from work or studies only. It is not a medico-legal certificate (MLC) and is not for use in any court, police inquiry or other legal proceedings.') : null,
-        el('li', null, d.kind === 'certificate' ? 'The diagnosis appears only if the patient agreed to have it on the certificate.' : 'Medicines, history and results are not shown here, to protect the patient’s privacy.')));
+        d.kind === 'certificate' ? el('li', null, /travel/.test(d.what) ? 'These medicines are for the named traveller’s personal use only, not for sale or supply to anyone else.'
+          : /employment/.test(d.what) ? 'This certificate records an examination for employment on the date shown. It is not a medico-legal certificate (MLC) and is not for use in any court, police inquiry or other legal proceedings.'
+          : 'This certificate is for leave from work or studies only. It is not a medico-legal certificate (MLC) and is not for use in any court, police inquiry or other legal proceedings.') : null,
+        el('li', null, /employment/.test(d.what) ? 'Examination findings and test results are not shown here, to protect the candidate’s privacy.' : /travel/.test(d.what) ? 'Only the last 4 characters of the passport number are shown.' : d.kind === 'certificate' ? 'The diagnosis appears only if the patient agreed to have it on the certificate.' : 'Medicines, history and results are not shown here, to protect the patient’s privacy.')));
       show(head, card, codeLine, tips, call);
     })
     .catch(() => show(result('fail', 'Could not check right now', 'The hospital’s record did not answer. Check the internet connection and scan again.'), call));

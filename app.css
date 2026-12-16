@@ -190,3 +190,5 @@ body.dragging .bn#nav-settings { background: var(--chip); }
 .rxedit { display: grid; gap: 6px; margin-top: 6px; } .rxedit input { width: 100%; }
 .certprev .rxline { margin: 0 0 4px; font-size: 14px; }
 #rx-new { width: 100%; margin: 0 0 12px; }
+.perow { display: flex; gap: 8px; } .pef.half { flex: 1; } .pef input { width: 100%; }
+#pe-new { width: 100%; margin: 0 0 8px; }

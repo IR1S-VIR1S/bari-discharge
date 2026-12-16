@@ -35,7 +35,7 @@
  */
 
 const CFG = {
-  VERSION: '2.0',
+  VERSION: '2.1',
   SCHEMA_VER: 4,                      // 2: obstetric layout (G/P, weeks, co-morbid, operation date, Hb/TLC/PLT); 3: follow-up calendar and patient phone; 4: verification code
   TZ: 'Asia/Karachi',
   MENU: 'Bari Discharge',
@@ -121,16 +121,43 @@ const STAFF_COLS = ['name', 'role', 'specialty', 'qualifications', 'phone'];
 // The patient's details are copied in at issue, so the certificate reads the same even if the summary is amended later.
 const CERT_COLS = ['cert_no', 'cuid', 'ds_uid', 'ds_no', 'ctype', 'purpose', 'addressed_to', 'patient', 'title', 'guardian', 'age', 'admit_date', 'discharge_date', 'birth_date',
   'attendant', 'relation', 'from_date', 'to_date', 'exam_date', 'issued_on', 'show_dx', 'dx', 'advice', 'doctor', 'status', 'vcode', 'issued_by', 'issued_at', 'withdrawn_by', 'withdrawn_at', 'withdraw_reason',
-  'destination', 'passport', 'allergies', 'pregnant', 'meds'];
-const CTYPES = [['R', 'Sick leave'], ['M', 'Maternity leave'], ['F', 'Fitness to resume'], ['A', 'Attendant'], ['T', 'Travel prescription']];
-const CTITLE = { R: 'MEDICAL CERTIFICATE', M: 'MATERNITY LEAVE CERTIFICATE', F: 'CERTIFICATE OF FITNESS', A: 'ATTENDANT CERTIFICATE', T: 'TRAVEL PRESCRIPTION' };
+  'destination', 'passport', 'allergies', 'pregnant', 'meds',
+  'cnic', 'id_mark', 'post', 'exam', 'outcome', 'restrictions'];
+const CTYPES = [['R', 'Sick leave'], ['M', 'Maternity leave'], ['F', 'Fitness to resume'], ['A', 'Attendant'], ['T', 'Travel prescription'], ['E', 'Pre-employment fitness']];
+const CTITLE = { R: 'MEDICAL CERTIFICATE', M: 'MATERNITY LEAVE CERTIFICATE', F: 'CERTIFICATE OF FITNESS', A: 'ATTENDANT CERTIFICATE', T: 'TRAVEL PRESCRIPTION', E: 'PRE-EMPLOYMENT MEDICAL FITNESS CERTIFICATE' };
 const PURPOSES = [['W', 'Work'], ['S', 'School, college or university']];
 const RELATIONS = ['Husband', 'Mother', 'Father', 'Sister', 'Brother', 'Mother-in-law', 'Son', 'Daughter'];
 const CERT_ADVICE = ['Avoid lifting heavy weight for 6 weeks', 'Light duties for 2 weeks', 'Shorter working hours for 2 weeks', 'Avoid prolonged standing for 2 weeks', 'Breastfeeding breaks during working hours'];
-const CERT_MAX = { R: 90, M: 180, F: 0, A: 30, T: 365 };
+const CERT_MAX = { R: 90, M: 180, F: 0, A: 30, T: 365, E: 0 };
 // Printed on every certificate and shown on the verification page. Worded as a limit of purpose, not as "invalid in law": a medical
 // certificate remains a document the doctor answers for, and injury or assault cases need a medico-legal certificate (MLC) from an authorised
 // Medico-Legal Officer at a designated hospital.
+// Pre-employment medical fitness (kind E): a walk-in examination, numbered MC- like other certificates.
+// The findings are kept as lines "Label | value" in the order below; * marks those that must be filled in. Height is entered in feet and inches.
+const PE_EXAM = [['height', 'Height*'], ['weight', 'Weight*'], ['bmi', 'BMI'], ['bp', 'Blood pressure*'], ['pulse', 'Pulse'], ['vision', 'Distant vision (R / L)*'], ['near', 'Near vision'], ['glasses', 'Glasses'],
+  ['colour', 'Colour vision'], ['hearing', 'Hearing'], ['systemic', 'General and systemic examination*'], ['hbsag', 'HBsAg'], ['hcv', 'Anti-HCV'], ['cbc', 'Blood CP'], ['sugar', 'Blood sugar (random)'], ['urine', 'Urine D/R'], ['cxr', 'Chest X-ray'], ['group', 'Blood group']];
+const PE_OUTCOME = [['F', 'Fit'], ['R', 'Fit with restrictions'], ['U', 'Unfit at present']];
+function peFindings_(c) { return str_(c.exam).split('\n').map(str_).filter(function (x) { return x; }).map(function (l) { const i = l.indexOf('|'); return i < 0 ? [l, ''] : [str_(l.slice(0, i)), str_(l.slice(i + 1))]; }); }
+function peProblems_(c) {
+  if (!/^\d{5}-\d{7}-\d$/.test(str_(c.cnic))) return 'CNIC or B-form number: 13 digits, as 35202-1234567-1';
+  if (str_(c.id_mark).length > 80 || str_(c.post).length > 80 || str_(c.restrictions).length > 200) return 'too long';
+  const f = peFindings_(c), got = {};
+  f.forEach(function (x) { got[x[0]] = x[1]; });
+  if (f.some(function (x) { return x[1].length > 120; })) return 'a finding is too long';
+  const miss = PE_EXAM.filter(function (k) { return /\*$/.test(k[1]) && !got[k[1].replace('*', '')]; })[0];
+  if (miss) return 'record the ' + miss[1].replace('*', '').toLowerCase();
+  if (!PE_OUTCOME.some(function (o) { return o[0] === code_(c.outcome); })) return 'choose the result: fit, fit with restrictions or unfit';
+  if (code_(c.outcome) === 'R' && str_(c.restrictions).length < 3) return 'write the restriction';
+  return '';
+}
+function peText_(c, who, rel, age) {
+  const P = certPron_(c), o = code_(c.outcome), forJob = (str_(c.post) ? ' for employment as ' + str_(c.post) : ' for employment') + (str_(c.addressed_to) ? ' with ' + str_(c.addressed_to) : '');
+  const out = ['This is to certify that I have examined ' + who + rel + age + ', CNIC ' + str_(c.cnic) + (str_(c.id_mark) ? ', identification mark: ' + str_(c.id_mark).replace(/\.$/, '') : '') + ', at Bari Hospital on ' + dmy_(c.exam_date) + forJob + '. ' + P.Her + ' identity was confirmed from ' + P.her + ' CNIC.'];
+  if (o === 'U') out.push('On the basis of the history, examination and investigations recorded below, in my opinion ' + P.she + ' is not medically fit for this employment at present' + (str_(c.restrictions) ? ', owing to ' + str_(c.restrictions).replace(/\.$/, '') : '') + '. ' + P.She + ' may be re-examined after treatment.');
+  else out.push('On the basis of the history, examination and investigations recorded below, I found no disease, physical defect or disability that makes ' + P.him + ' unfit for this employment. In my opinion ' + P.she + ' is medically fit for employment' + (o === 'R' ? ', with this restriction: ' + str_(c.restrictions).replace(/\.$/, '') : '') + '.');
+  return out;
+}
+const PE_NOTE = 'NOT FOR MEDICO-LEGAL PURPOSES. This certificate records a pre-employment medical examination on the date shown and the opinion formed from it. It is not a medico-legal certificate (MLC) and must not be produced as evidence in any court, police inquiry or other legal proceedings. It does not predict future health; the employer may ask for re-examination.';
 const CERT_LEGAL = 'NOT FOR MEDICO-LEGAL PURPOSES. This certificate is issued only to support leave from work or studies, or return to them. It is not a medico-legal certificate (MLC) and must not be produced as evidence in any court, police inquiry or other legal proceedings. Matters requiring medico-legal examination must be referred to an authorised Medico-Legal Officer.';
 
 // ---------------------------------------------------------------- helpers (shared with the phone)
@@ -291,7 +318,7 @@ function certDays_(c) { const a = dayNo_(c.from_date), b = dayNo_(c.to_date); re
 const TITLES = ['Mrs', 'Ms', 'Mr', 'Miss', 'Master'];
 const WALKIN_BEFORE = 3;                                   // a walk-in certificate may cover at most 3 days before the examination
 function certIsWalkin_(c) { return !str_(c.ds_uid); }
-function certPron_(c) { const m = /^(Mr|Master)$/.test(str_(c.title)); return { she: m ? 'he' : 'she', She: m ? 'He' : 'She', her: m ? 'his' : 'her', him: m ? 'him' : 'her' }; }
+function certPron_(c) { const m = /^(Mr|Master)$/.test(str_(c.title)); return { she: m ? 'he' : 'she', She: m ? 'He' : 'She', her: m ? 'his' : 'her', Her: m ? 'His' : 'Her', him: m ? 'him' : 'her' }; }
 // The certificate's body as paragraphs. Diagnosis appears only when the patient agreed (show_dx Y).
 function certText_(c) {
   const t = code_(c.ctype), P = certPron_(c), tl = str_(c.title) || 'Mrs', who = tl + ' ' + str_(c.patient);
@@ -306,6 +333,7 @@ function certText_(c) {
   const resume = dayNo_(c.to_date) !== null ? isoFromDay_(dayNo_(c.to_date) + 1) : '';
   const since = walk ? dayNo_(c.exam_date) : dayNo_(c.issued_on);
   const out = [];
+  if (t === 'E') return peText_(c, who, rel, age);
   if (t === 'T') {
     const trip = (dayNo_(c.from_date) !== null ? ', from ' + dmy_(c.from_date) + (dayNo_(c.to_date) !== null ? ' to ' + dmy_(c.to_date) : '') : '');
     out.push('This is to certify that ' + who + rel + age + (str_(c.passport) ? ', passport number ' + code_(c.passport) : '') + ', ' + (walk ? 'was seen by me at Bari Hospital on ' + dmy_(c.exam_date) : 'is a patient of Bari Hospital') + ' and is travelling to ' + str_(c.destination) + trip + '.');
@@ -333,12 +361,14 @@ function certProblems_(c) {
     if (TITLES.indexOf(str_(c.title)) < 0) return 'choose Mrs, Ms, Mr, Miss or Master';
     if (str_(c.age) && validateValue_(colOf_('age'), c.age)) return 'age: a number, optionally followed by years or months';
     if (t === 'A') return 'an attendant certificate needs a hospital stay: issue it from the discharge summary';
+    if (t === 'E' && /^Master$/.test(str_(c.title))) return 'choose Mr, Mrs, Ms or Miss for an employment certificate';
     if (t === 'M' && /^(Mr|Master)$/.test(str_(c.title))) return 'maternity leave is for a mother';
     if (ex === null) return 'choose the date of examination';
     if (ex > is || ex < is - 30) return 'the examination must be within the last 30 days';
     if (str_(c.doctor).length < 3) return 'choose the consultant';
   }
   if (t === 'T') return rxProblems_(c);
+  if (t === 'E') return walk ? peProblems_(c) : 'issue a pre-employment certificate as a walk-in, from the Certificates tab';
   if (a === null) return t === 'F' ? 'choose the date of return' : 'choose the first day';
   if (t !== 'F' && (b === null || b < a)) return 'the last day must be on or after the first day';
   if (!walk && ad !== null && a < ad) return 'the certificate cannot start before the date of admission (' + dmy_(c.admit_date) + ')';
@@ -353,7 +383,7 @@ function certProblems_(c) {
   if (str_(c.advice).length > 400 || str_(c.addressed_to).length > 120 || str_(c.dx).length > 200 || str_(c.patient).length > 60 || str_(c.guardian).length > 60) return 'too long';
   return '';
 }
-function certPrinted_(c) { return [c.cert_no, c.ctype, c.patient, c.guardian, c.from_date, c.to_date, c.issued_on, c.doctor].concat(certText_(c)).concat(code_(c.ctype) === 'T' ? [c.passport, c.allergies].concat(rxMeds_(c).map(function (m) { return m.join('|'); })) : []).map(str_).join('\u001f').toUpperCase(); }
+function certPrinted_(c) { return [c.cert_no, c.ctype, c.patient, c.guardian, c.from_date, c.to_date, c.issued_on, c.doctor].concat(certText_(c)).concat(code_(c.ctype) === 'T' ? [c.passport, c.allergies].concat(rxMeds_(c).map(function (m) { return m.join('|'); })) : []).concat(code_(c.ctype) === 'E' ? [c.cnic, c.id_mark, c.post, c.outcome, c.restrictions].concat(peFindings_(c).map(function (m) { return m.join('|'); })) : []).map(str_).join('\u001f').toUpperCase(); }
 
 // Travel prescriptions (kind T): a standby kit a traveller carries, with a letter for customs. Issued, numbered (RX-), verified and withdrawn like a certificate.
 // Each medicine: brand and strength | generic | how to take | quantity | what it is for. The doctor ticks, edits or adds medicines before issue.
@@ -456,7 +486,7 @@ function onOpen() {                      // used only when this file is pasted o
   m.addToUi();
 }
 // What the loader calls. Every entry point must be listed here.
-const RELEASE_NOTE = 'travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
+const RELEASE_NOTE = 'pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
 function exports_() {
   return { VERSION: CFG.VERSION, RELEASE_NOTE: RELEASE_NOTE, SCHEMA_VER: CFG.SCHEMA_VER, MENU: CFG.MENU, MENU_ITEMS: MENU_ITEMS,
     setup: setup, menuUsers: menuUsers, menuInvite: menuInvite, menuRevoke: menuRevoke, menuApproveQuick: menuApproveQuick, menuReset: menuReset, menuAuditCheck: menuAuditCheck, doGet: doGet, doPost: doPost };
@@ -521,7 +551,7 @@ function buildAll_(ss) {
   seedQuick_(q);
   q.getRange(1, 1, 1, QUICK_COLS.length).setNotes([['Made by the system', 'Which section the button belongs to: ' + SECTIONS.join(', '), 'A heading that groups buttons inside a section',
     'N = new line, S = same line, C = same line after a comma', 'The text the button inserts. ___ marks a blank the doctor fills in', 'draft = PI phone only until approved; live = everyone', '', '', 'D or H: shown only when the Diabetes or Hypertension box is ticked']]);
-  sheet_(ss, 'CERTIFICATES', CERT_COLS, { wide: ['advice', 'meds'] });
+  sheet_(ss, 'CERTIFICATES', CERT_COLS, { wide: ['advice', 'meds', 'exam'] });
   const tp = sheet_(ss, 'TEMPLATES', TEMPLATE_COLS, { wide: SECTIONS });
   seedDefault_(tp); seedTemplates_(tp);
   const st = sheet_(ss, 'STAFF', STAFF_COLS);
@@ -975,8 +1005,10 @@ function appVerify_(req) {
   if (c) {
     const now = sha256_(certPrinted_(c)).slice(0, 8).toUpperCase(), cs = c.status === 'W' ? 'withdrawn' : fp && fp !== now ? 'amended' : 'valid';
     logIt_('', 'verify certificate: ' + cs, c.cert_no, '');
-    const o = Object.assign(base, { state: cs, kind: 'certificate', what: c.ctype === 'T' ? 'travel prescription' : codeLabel2_(CTYPES, c.ctype).toLowerCase() + ' certificate', ds_no: c.cert_no, finalised_on: c.issued_on, fp: now });
-    if (cs !== 'withdrawn' && c.ctype === 'T') o.details = [['Document', 'Travel prescription'], ['Patient', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], ['Passport', c.passport ? '****' + c.passport.slice(-4) : ''], ['Travelling to', c.destination],
+    const o = Object.assign(base, { state: cs, kind: 'certificate', what: c.ctype === 'T' ? 'travel prescription' : c.ctype === 'E' ? 'pre-employment medical fitness certificate' : codeLabel2_(CTYPES, c.ctype).toLowerCase() + ' certificate', ds_no: c.cert_no, finalised_on: c.issued_on, fp: now });
+    if (cs !== 'withdrawn' && c.ctype === 'E') o.details = [['Certificate', 'Pre-employment medical fitness'], ['Candidate', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], [/^(Mr|Ms|Miss)$/.test(c.title) ? 'Father’s name' : 'Husband’s / Father’s name', c.guardian],
+      ['CNIC', c.cnic ? '*****-*******-' + c.cnic.slice(-1) + ' (last digit)' : ''], ['Post', c.post], ['Employer', c.addressed_to], ['Examined on', dmy_(c.exam_date)], ['Result', codeLabel2_(PE_OUTCOME, c.outcome) + (c.outcome === 'R' && c.restrictions ? ': ' + c.restrictions : '')], ['Issued on', dmy_(c.issued_on)], ['Doctor', c.doctor]].filter(function (p) { return p[1]; });
+    else if (cs !== 'withdrawn' && c.ctype === 'T') o.details = [['Document', 'Travel prescription'], ['Patient', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], ['Passport', c.passport ? '****' + c.passport.slice(-4) : ''], ['Travelling to', c.destination],
       ['Travel dates', c.from_date ? dmy_(c.from_date) + (c.to_date ? ' to ' + dmy_(c.to_date) : '') : ''], ['Allergies', c.allergies], ['Medicines', rxMeds_(c).map(function (m) { return m[0] + ', quantity ' + m[3]; }).join('; ')], ['Issued on', dmy_(c.issued_on)], ['Doctor', c.doctor]].filter(function (p) { return p[1]; });
     else if (cs !== 'withdrawn') o.details = [['Certificate', CTITLE[c.ctype] ? CTITLE[c.ctype].charAt(0) + CTITLE[c.ctype].slice(1).toLowerCase() : ''], ['Patient', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], [/^(Mr|Master|Ms|Miss)$/.test(c.title) ? 'Father’s name' : 'Husband’s / Father’s name', c.guardian], c.ds_uid ? null : ['Seen as', 'Outpatient (walk-in) on ' + dmy_(c.exam_date)],
       c.ctype === 'A' ? ['Attendant', c.attendant + (c.relation ? ' (' + c.relation + ')' : '')] : null, c.ctype === 'F' ? ['Fit to resume from', dmy_(c.from_date)] : ['Period', dmy_(c.from_date) + ' to ' + dmy_(c.to_date) + ' (' + certDays_(c) + ' days)'],
@@ -1024,6 +1056,10 @@ function certIssue_(u, req) {
       attendant: t === 'A' ? str_(v.attendant) : '', relation: t === 'A' ? str_(v.relation) : '', from_date: str_(v.from_date), to_date: t === 'F' ? str_(v.from_date) : str_(v.to_date), exam_date: str_(v.exam_date),
       issued_on: todayIso_(), show_dx: code_(v.show_dx) === 'Y' && t !== 'A' && t !== 'T' ? 'Y' : 'N', dx: code_(v.show_dx) === 'Y' && t !== 'A' && t !== 'T' ? str_(v.dx) : '', advice: t === 'A' || t === 'T' ? '' : str_(v.advice), doctor: doc, status: 'I' };
     }
+    Object.assign(c, { cnic: '', id_mark: '', post: '', exam: '', outcome: '', restrictions: '' });
+    if (t === 'E') Object.assign(c, { from_date: str_(v.exam_date), to_date: str_(v.exam_date), birth_date: '', purpose: 'W', show_dx: 'N', dx: '', cnic: str_(v.cnic).replace(/\s/g, ''), id_mark: str_(v.id_mark).replace(/\s+/g, ' '), post: str_(v.post).replace(/\s+/g, ' '),
+      exam: str_(v.exam).split('\n').map(function (l) { const i = l.indexOf('|'); return i < 0 ? '' : str_(l.slice(0, i)).replace(/\s+/g, ' ') + ' | ' + str_(l.slice(i + 1)).replace(/[|\s]+/g, ' ').trim(); }).filter(function (l) { return l && !/\|\s*$/.test(l); }).join('\n'),
+      outcome: code_(v.outcome), restrictions: code_(v.outcome) === 'F' ? '' : str_(v.restrictions).replace(/\s+/g, ' ') });
     if (t !== 'T') Object.assign(c, { destination: '', passport: '', allergies: '', pregnant: '', meds: '' });
     else Object.assign(c, { to_date: str_(v.to_date), birth_date: '', purpose: 'W', addressed_to: '', destination: str_(v.destination).replace(/\s+/g, ' '), passport: code_(v.passport), allergies: str_(v.allergies).replace(/\s+/g, ' '), pregnant: code_(v.pregnant) === 'Y' ? 'Y' : 'N',
       meds: str_(v.meds).split('\n').map(function (l) { return l.split('|').map(function (x) { return str_(x).replace(/\s+/g, ' '); }).join(' | '); }).filter(function (l) { return l.replace(/[\s|]/g, ''); }).join('\n') });
