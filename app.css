@@ -192,3 +192,4 @@ body.dragging .bn#nav-settings { background: var(--chip); }
 #rx-new { width: 100%; margin: 0 0 12px; }
 .perow { display: flex; gap: 8px; } .pef.half { flex: 1; } .pef input { width: 100%; }
 #pe-new { width: 100%; margin: 0 0 8px; }
+#pe-quick-new { flex: 2; margin: 0 0 8px; } .perow #pe-new { flex: 1; width: auto; }

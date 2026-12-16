@@ -4,7 +4,7 @@
  * logic.js, which build.js copies from the workbook script itself, so phone and sheet always agree. */
 'use strict';
 const APP_VERSION = '1.7';
-const BUILD_ID = 'db0b21b77ca1';
+const BUILD_ID = 'ac79c1fc965d';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const PBKDF2_ROUNDS = 210000;
 let S = null;          // decrypted state: { cfg, server, outbox, lastSync, usage }
@@ -1102,14 +1102,15 @@ function certScreen(p) {
   const walk = !!p.walk, r = walk ? null : record(p.uid);
   if (!walk && (!r || r.status !== 'F')) return el('div', { class: 'page' }, topBar('Certificate', { back: true }), el('main', null, el('p', null, 'Certificates are issued from final summaries.')));
   if (!can('certify')) return el('div', { class: 'page' }, topBar('Certificate', { back: true }), el('main', null, el('p', null, 'Only a consultant can issue certificates.')));
-  const key = (walk ? 'walk-in' : p.uid) + (p.rx ? ':rx' : '') + (p.pe ? ':pe' : '') + (p.for ? ':' + p.for : ''), today = dayIso(0);
+  const key = (walk ? 'walk-in' : p.uid) + (p.rx ? ':rx' : '') + (p.pe ? ':pe' + (p.quick ? 'q' : '') : '') + (p.for ? ':' + p.for : ''), today = dayIso(0);
   if (!T.cert || T.cert.key !== key) {
     const mine = ((S.server && S.server.staff) || []).filter((x) => x.role === 'consultant' && normName(x.name) === normName(S.cfg.name))[0];
     T.cert = { key, cuid: rid(), v: walk
       ? { ctype: 'R', purpose: 'W', title: 'Mrs', patient: '', guardian: '', age: '', exam_date: today, from_date: today, to_date: '', show_dx: 'N', dx: '', advice: '', addressed_to: '', birth_date: '', doctor: mine ? mine.name : '' }
       : { ctype: 'R', purpose: 'W', from_date: s_(r.admit_date), to_date: '', exam_date: s_(r.discharge_date), show_dx: 'N', dx: s_(r.final_diagnoses).split('\n')[0], advice: '', attendant: s_(r.father_husband), relation: 'Husband', addressed_to: '' } };
     Object.assign(T.cert.v, { destination: '', passport: '', allergies: '', pregnant: 'N', kit: rxKit(), cnic: '', id_mark: '', post: '', outcome: '', restrictions: '', pe: peBlank() });
-    if (p.pe) Object.assign(T.cert.v, { ctype: 'E', title: 'Mr' });
+    T.peOpen = false;
+    if (p.pe) Object.assign(T.cert.v, { ctype: 'E', title: 'Mr' }, p.quick ? { quick: true, outcome: 'F' } : {});
     if (p.rx) Object.assign(T.cert.v, { ctype: 'T', from_date: '', to_date: '' }, p.pre || {});
   }
   const v = T.cert.v, adm = walk ? '' : s_(r.admit_date), dis = walk ? '' : s_(r.discharge_date);
@@ -1171,7 +1172,7 @@ function certScreen(p) {
       if (!navigator.onLine) { toast('Issuing a certificate needs a signal: the workbook numbers it.'); return; }
       modal(t === 'T' ? 'Issue this prescription?' : 'Issue this certificate?', el('p', null, 'It is numbered and signed in the consultant’s name, and cannot be edited afterwards. A mistake is withdrawn and a new certificate issued.'), [['Cancel', null], ['Issue', () => {
         const btn = $('#cert-issue'); if (btn) { btn.disabled = true; btn.textContent = 'Issuing…'; }
-        const vals = Object.assign({ ds_uid: walk ? '' : r.uid }, v, walk && t !== 'M' ? { birth_date: '' } : {}, { kit: undefined, pe: undefined, meds: t === 'T' ? rxMedsOf(v.kit) : '', exam: t === 'E' ? peExamOf(v.pe) : '' });
+        const vals = Object.assign({ ds_uid: walk ? '' : r.uid }, v, walk && t !== 'M' ? { birth_date: '' } : {}, { kit: undefined, pe: undefined, quick: undefined, meds: t === 'T' ? rxMedsOf(v.kit) : '', exam: t === 'E' ? peExamOf(v.pe) : '' });
         api({ op: 'cert_issue', token: S.cfg.token, cuid: T.cert.cuid, values: vals, by: S.cfg.name }).then(async (x) => {
           if (!x.ok) { toast(x.error); render(); return; }
           S.server.certs = (S.server.certs || []).filter((y) => y.cert_no !== x.cert.cert_no).concat([x.cert]);
@@ -1196,12 +1197,17 @@ function peCards(v, o) {
   const cnic = o.input('cnic', 'pe-cnic', { max: '15', mode: 'numeric', ph: '35202-1234567-1' });
   cnic.addEventListener('input', () => { const d = cnic.value.replace(/\D/g, '').slice(0, 13), t = d.length > 12 ? d.slice(0, 5) + '-' + d.slice(5, 12) + '-' + d.slice(12) : d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d; if (t !== cnic.value) { cnic.value = t; o.set('cnic', t); } });
   const NEG = ['Non-reactive', 'Reactive', 'Not done'];
-  return [
-    el('div', { class: 'card', id: 'pe-job' }, el('h2', null, 'Candidate and post'),
+  const job = el('div', { class: 'card', id: 'pe-job' }, el('h2', null, 'Candidate and post'),
       el('label', { class: 'lab', for: 'pe-cnic' }, 'CNIC or B-form number'), cnic,
       el('label', { class: 'lab', for: 'pe-mark' }, 'Identification mark (optional)'), o.input('id_mark', 'pe-mark', { max: '80', ph: 'e.g. mole on the left cheek' }),
       el('label', { class: 'lab', for: 'pe-post' }, 'Post applied for (optional)'), o.input('post', 'pe-post', { max: '80', cap: 'words', ph: 'e.g. Staff nurse' }),
-      el('label', { class: 'lab', for: 'c-to' }, 'Employer (optional)'), o.input('addressed_to', 'c-to', { max: '120', cap: 'words', ph: 'e.g. Services Hospital, Lahore. Blank: To whom it may concern' })),
+      el('label', { class: 'lab', for: 'c-to' }, 'Employer (optional)'), o.input('addressed_to', 'c-to', { max: '120', cap: 'words', ph: 'e.g. Services Hospital, Lahore. Blank: To whom it may concern' }));
+  if (v.quick && !T.peOpen) return [job, el('div', { class: 'card', id: 'pe-quick' }, el('h2', null, 'Pre-filled: normal examination, Fit'),
+      el('div', { class: 'small' }, peFindings_({ exam: peExamOf(x) }).map((y) => y[0] + ': ' + y[1]).join('; ') + '. Result: ' + codeLabel2_(PE_OUTCOME, v.outcome) + '.'),
+      el('div', { class: 'hint' }, 'Height, weight, BP and test results are not pre-filled, because the certificate would state values nobody measured. Add them only if you took them.'),
+      el('button', { class: 'chip', type: 'button', id: 'pe-edit', onclick: () => { T.peOpen = true; o.again(); } }, 'Edit findings, add BP or tests, or change the result'))];
+  return [
+    job,
     el('div', { class: 'card', id: 'pe-exam' }, el('h2', null, 'Examination'),
       el('div', { class: 'perow' }, f('ft', 'Height: feet', { mode: 'numeric', max: '1', half: true }), f('inch', 'inches', { mode: 'numeric', max: '2', half: true }), f('weight', 'Weight (kg)', { mode: 'decimal', max: '5', half: true })),
       el('div', { class: 'hint', id: 'pe-bmi' }, peHeight(x) ? peHeight(x) + (peBmi(x) ? ', BMI ' + peBmi(x) : '') : 'BMI is worked out from height and weight.'),
@@ -1279,7 +1285,7 @@ function certsScreen() {
   }
   return el('div', { class: 'page' }, topBar('Certificates'), el('main', null,
     el('p', { class: 'small muted' }, can('certify') ? 'Walk-in, at the bottom, is for a patient seen in the OPD. For an admitted patient, open her final summary and use its Certificate button: the dates come from her admission.' : 'Only a consultant can issue certificates. You can print and send any of these.'),
-    can('certify') ? el('button', { class: 'btn', type: 'button', id: 'pe-new', onclick: () => go('cert', { walk: true, pe: true }) }, icon('certplus'), ' Pre-employment fitness') : null,
+    can('certify') ? el('div', { class: 'perow' }, el('button', { class: 'btn primary', type: 'button', id: 'pe-quick-new', onclick: () => go('cert', { walk: true, pe: true, quick: true }) }, icon('certplus'), ' Pre-employment (quick)'), el('button', { class: 'btn', type: 'button', id: 'pe-new', onclick: () => go('cert', { walk: true, pe: true }) }, ' Full form')) : null,
     can('certify') ? el('button', { class: 'btn', type: 'button', id: 'rx-new', onclick: () => go('cert', { walk: true, rx: true }) }, icon('certplus'), ' Travel prescription') : null,
     box, certList()), bottomNav('certs'));
 }

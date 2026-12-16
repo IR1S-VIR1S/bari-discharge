@@ -35,7 +35,7 @@
  */
 
 const CFG = {
-  VERSION: '2.1',
+  VERSION: '2.2',
   SCHEMA_VER: 4,                      // 2: obstetric layout (G/P, weeks, co-morbid, operation date, Hb/TLC/PLT); 3: follow-up calendar and patient phone; 4: verification code
   TZ: 'Asia/Karachi',
   MENU: 'Bari Discharge',
@@ -134,7 +134,7 @@ const CERT_MAX = { R: 90, M: 180, F: 0, A: 30, T: 365, E: 0 };
 // Medico-Legal Officer at a designated hospital.
 // Pre-employment medical fitness (kind E): a walk-in examination, numbered MC- like other certificates.
 // The findings are kept as lines "Label | value" in the order below; * marks those that must be filled in. Height is entered in feet and inches.
-const PE_EXAM = [['height', 'Height*'], ['weight', 'Weight*'], ['bmi', 'BMI'], ['bp', 'Blood pressure*'], ['pulse', 'Pulse'], ['vision', 'Distant vision (R / L)*'], ['near', 'Near vision'], ['glasses', 'Glasses'],
+const PE_EXAM = [['height', 'Height'], ['weight', 'Weight'], ['bmi', 'BMI'], ['bp', 'Blood pressure'], ['pulse', 'Pulse'], ['vision', 'Distant vision (R / L)*'], ['near', 'Near vision'], ['glasses', 'Glasses'],
   ['colour', 'Colour vision'], ['hearing', 'Hearing'], ['systemic', 'General and systemic examination*'], ['hbsag', 'HBsAg'], ['hcv', 'Anti-HCV'], ['cbc', 'Blood CP'], ['sugar', 'Blood sugar (random)'], ['urine', 'Urine D/R'], ['cxr', 'Chest X-ray'], ['group', 'Blood group']];
 const PE_OUTCOME = [['F', 'Fit'], ['R', 'Fit with restrictions'], ['U', 'Unfit at present']];
 function peFindings_(c) { return str_(c.exam).split('\n').map(str_).filter(function (x) { return x; }).map(function (l) { const i = l.indexOf('|'); return i < 0 ? [l, ''] : [str_(l.slice(0, i)), str_(l.slice(i + 1))]; }); }
@@ -151,10 +151,11 @@ function peProblems_(c) {
   return '';
 }
 function peText_(c, who, rel, age) {
+  const tests = peFindings_(c).some(function (x) { return PE_EXAM.slice(11).some(function (k) { return k[1] === x[0]; }); }), basis = 'On the basis of the history' + (tests ? ', examination and investigations' : ' and examination') + ' recorded below, ';
   const P = certPron_(c), o = code_(c.outcome), forJob = (str_(c.post) ? ' for employment as ' + str_(c.post) : ' for employment') + (str_(c.addressed_to) ? ' with ' + str_(c.addressed_to) : '');
   const out = ['This is to certify that I have examined ' + who + rel + age + ', CNIC ' + str_(c.cnic) + (str_(c.id_mark) ? ', identification mark: ' + str_(c.id_mark).replace(/\.$/, '') : '') + ', at Bari Hospital on ' + dmy_(c.exam_date) + forJob + '. ' + P.Her + ' identity was confirmed from ' + P.her + ' CNIC.'];
-  if (o === 'U') out.push('On the basis of the history, examination and investigations recorded below, in my opinion ' + P.she + ' is not medically fit for this employment at present' + (str_(c.restrictions) ? ', owing to ' + str_(c.restrictions).replace(/\.$/, '') : '') + '. ' + P.She + ' may be re-examined after treatment.');
-  else out.push('On the basis of the history, examination and investigations recorded below, I found no disease, physical defect or disability that makes ' + P.him + ' unfit for this employment. In my opinion ' + P.she + ' is medically fit for employment' + (o === 'R' ? ', with this restriction: ' + str_(c.restrictions).replace(/\.$/, '') : '') + '.');
+  if (o === 'U') out.push(basis + 'in my opinion ' + P.she + ' is not medically fit for this employment at present' + (str_(c.restrictions) ? ', owing to ' + str_(c.restrictions).replace(/\.$/, '') : '') + '. ' + P.She + ' may be re-examined after treatment.');
+  else out.push(basis + 'I found no disease, physical defect or disability that makes ' + P.him + ' unfit for this employment. In my opinion ' + P.she + ' is medically fit for employment' + (o === 'R' ? ', with this restriction: ' + str_(c.restrictions).replace(/\.$/, '') : '') + '.');
   return out;
 }
 const PE_NOTE = 'NOT FOR MEDICO-LEGAL PURPOSES. This certificate records a pre-employment medical examination on the date shown and the opinion formed from it. It is not a medico-legal certificate (MLC) and must not be produced as evidence in any court, police inquiry or other legal proceedings. It does not predict future health; the employer may ask for re-examination.';
@@ -486,7 +487,7 @@ function onOpen() {                      // used only when this file is pasted o
   m.addToUi();
 }
 // What the loader calls. Every entry point must be listed here.
-const RELEASE_NOTE = 'pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
+const RELEASE_NOTE = 'quick pre-employment certificate (normal findings and Fit pre-filled; height, weight and BP optional); pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
 function exports_() {
   return { VERSION: CFG.VERSION, RELEASE_NOTE: RELEASE_NOTE, SCHEMA_VER: CFG.SCHEMA_VER, MENU: CFG.MENU, MENU_ITEMS: MENU_ITEMS,
     setup: setup, menuUsers: menuUsers, menuInvite: menuInvite, menuRevoke: menuRevoke, menuApproveQuick: menuApproveQuick, menuReset: menuReset, menuAuditCheck: menuAuditCheck, doGet: doGet, doPost: doPost };
