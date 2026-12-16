@@ -35,7 +35,7 @@
  */
 
 const CFG = {
-  VERSION: '2.3',
+  VERSION: '2.4',
   SCHEMA_VER: 5,                      // 2: obstetric layout (G/P, weeks, co-morbid, operation date, Hb/TLC/PLT); 3: follow-up calendar and patient phone; 4: verification code; 5: husband or father (fh_rel)
   TZ: 'Asia/Karachi',
   MENU: 'Bari Discharge',
@@ -493,10 +493,56 @@ function onOpen() {                      // used only when this file is pasted o
   m.addToUi();
 }
 // What the loader calls. Every entry point must be listed here.
-const RELEASE_NOTE = 'husband\u2019s or father\u2019s name chosen on summaries and certificates (wife of / daughter of); quick pre-employment certificate (normal findings and Fit pre-filled; height, weight and BP optional); pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
+const RELEASE_NOTE = 'the workbook now updates itself from GitHub (checked every 30 minutes; PI can force it from the phone); husband\u2019s or father\u2019s name chosen on summaries and certificates (wife of / daughter of); quick pre-employment certificate (normal findings and Fit pre-filled; height, weight and BP optional); pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
 function exports_() {
   return { VERSION: CFG.VERSION, RELEASE_NOTE: RELEASE_NOTE, SCHEMA_VER: CFG.SCHEMA_VER, MENU: CFG.MENU, MENU_ITEMS: MENU_ITEMS,
-    setup: setup, menuUsers: menuUsers, menuInvite: menuInvite, menuRevoke: menuRevoke, menuApproveQuick: menuApproveQuick, menuReset: menuReset, menuAuditCheck: menuAuditCheck, doGet: doGet, doPost: doPost };
+    setup: setup, autoSetup: autoSetup_, menuUsers: menuUsers, menuInvite: menuInvite, menuRevoke: menuRevoke, menuApproveQuick: menuApproveQuick, menuReset: menuReset, menuAuditCheck: menuAuditCheck, doGet: doGet, doPost: doPost };
+}
+
+// ---------------------------------------------------------------- automatic updates
+// The workbook keeps itself up to date: at most every 30 minutes, the first phone request checks GitHub for a newer version
+// (the same file PI: install update fetches). A newer version that starts cleanly is installed exactly as the menu would:
+// the running copy is kept for PI: undo update, the summaries are moved into any new layout after a backup copy of the tab,
+// and the change is written to the LOG and AUDIT tabs. Only newer version numbers are installed, never older ones.
+const AUTO_URL = 'https://raw.githubusercontent.com/IR1S-VIR1S/bari-discharge/main/script/BariDischarge.gs';
+const AUTO_EVERY_S = 1800;
+function verNo_(v) { return str_(v).split('.').reduce(function (a, x, i) { return a + (Number(x) || 0) / Math.pow(1000, i); }, 0); }
+function autoUpdate_(force) {
+  if (typeof saveCopy_ !== 'function' || typeof check_ !== 'function' || typeof lsha_ !== 'function') return { ok: false, error: 'not running under the loader' };
+  const C = CacheService.getScriptCache();
+  if (!force && C.get('auto_checked')) return { ok: true, state: 'checked recently' };
+  C.put('auto_checked', '1', AUTO_EVERY_S);
+  const L = LockService.getScriptLock();
+  if (!L.tryLock(2000)) return { ok: true, state: 'busy' };
+  try {
+    const r = UrlFetchApp.fetch(AUTO_URL + '?t=' + Date.now(), { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return { ok: false, error: 'GitHub answered ' + r.getResponseCode() };
+    const code = r.getContentText(), P = PropertiesService.getScriptProperties();
+    if (lsha_(code) === P.getProperty('CODE_SHA')) return { ok: true, state: 'up to date', version: CFG.VERSION };
+    const ex = check_(code);
+    if (verNo_(ex.VERSION) <= verNo_(CFG.VERSION)) return { ok: true, state: 'up to date', version: CFG.VERSION };
+    const cur = readCopy_('CODE');
+    if (cur) saveCopy_('PREV', cur);
+    saveCopy_('CODE', code);
+    P.setProperties({ CODE_SHA: lsha_(code), MENU_ITEMS: JSON.stringify((ex.MENU_ITEMS || []).slice(0, 12)), MENU_NAME: ex.MENU || CFG.MENU,
+      INSTALLED: 'version ' + ex.VERSION + ' (' + Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd HH:mm') + ', automatic)' });
+    const note = ex.autoSetup ? ex.autoSetup() : '';
+    logIt_('', 'workbook updated automatically', '', CFG.VERSION + ' to ' + ex.VERSION + (note ? ': ' + note : ''));
+    return { ok: true, state: 'updated', from: CFG.VERSION, version: ex.VERSION, note: note, _ex: ex };
+  } catch (e) {
+    logIt_('', 'automatic update failed', '', String(e && e.message || e));
+    return { ok: false, error: String(e && e.message || e) };
+  } finally { L.releaseLock(); }
+}
+// setup() without the dialogs, for an automatic update: the same tabs, the same backup-then-move of older summaries.
+function autoSetup_() {
+  const ss = ss_(), P = props_();
+  const yes = { alert: function () { return 'OK'; }, Button: { OK: 'OK', CANCEL: 'CANCEL' }, ButtonSet: { OK: 'OK', OK_CANCEL: 'OK_CANCEL' } };
+  const up = upgradeRecords_(ss, yes);
+  buildAll_(ss);
+  P.setProperty('SCHEMA_VER', String(CFG.SCHEMA_VER));
+  P.setProperty('VERSION', CFG.VERSION);
+  return up || '';
 }
 
 // ---------------------------------------------------------------- setup
@@ -974,10 +1020,12 @@ function doPost(e) {
   let req;
   try { req = JSON.parse(e && e.postData ? e.postData.contents : '{}'); } catch (err) { return appJson_({ ok: false, error: 'bad request' }); }
   try {
+    if (req.op !== 'verify' && req.op !== 'self_update') { let au = null; try { au = autoUpdate_(false); } catch (e) { console.error('auto update: ' + e); } if (au && au._ex) return au._ex.doPost(e); }   // answered by the new version at once
     if (req.op === 'join') return appJson_(appJoin_(req));
     if (req.op === 'verify') return appJson_(appVerify_(req));
     const u = appUser_(req.token);
     if (!u) return appJson_({ ok: false, error: 'not authorised', code: 401 });
+    if (req.op === 'self_update') { if (u.role !== 'pi') return appJson_({ ok: false, error: 'only the PI can update the workbook' }); const au = autoUpdate_(true); delete au._ex; return appJson_(au); }
     if (req.op === 'hello') return appJson_({ ok: true, schema: wbSchema_(), version: CFG.VERSION, reset: props_().getProperty('RESET_AT') || '' });
     if (wbSchema_() !== CFG.SCHEMA_VER) return appJson_({ ok: false, error: 'The workbook is being upgraded. Your entries stay on this phone.', code: 409 });
     if (req.op === 'pull') return appJson_(appPull_(u));

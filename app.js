@@ -4,7 +4,7 @@
  * logic.js, which build.js copies from the workbook script itself, so phone and sheet always agree. */
 'use strict';
 const APP_VERSION = '1.7';
-const BUILD_ID = '711895f72d96';
+const BUILD_ID = 'caa5f11dd859';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const PBKDF2_ROUNDS = 210000;
 let S = null;          // decrypted state: { cfg, server, outbox, lastSync, usage }
@@ -204,7 +204,23 @@ const PUSH_BATCH = 5;
 // (a new kind of certificate is refused, and phones stop syncing after a layout change), so say so plainly, with the fix.
 const verNo = (v) => s_(v).split('.').reduce((a, x, i) => a + (+x || 0) / Math.pow(1000, i), 0);
 function wbBehind() { return !!(T.wb && T.wb.version && verNo(T.wb.version) < verNo(CFG.VERSION)); }
-function wbBehindMsg() { return 'The workbook is on version ' + ((T.wb && T.wb.version) || 'older') + ' and this app is ' + CFG.VERSION + '. ' + (role() === 'pi' ? 'In the sheet, click ' + CFG.MENU + ' > PI: install update.' : 'Ask the PI to click ' + CFG.MENU + ' > PI: install update in the sheet.') + ' Until then new features and syncing may fail; your entries stay on this phone.'; }
+function wbBehindMsg() {
+  const v = (T.wb && T.wb.version) || '', auto = v && verNo(v) >= verNo('2.4');          // from 2.4 the workbook updates itself
+  return 'The workbook is on version ' + (v || 'an older one') + ' and this app is ' + CFG.VERSION + '. ' + (auto
+    ? 'It updates itself within 30 minutes' + (role() === 'pi' ? ', or tap Settings > Update the workbook now.' : '.')
+    : (role() === 'pi' ? 'It must be updated by hand once more (after that it updates itself): open the sheet, on a phone too in the browser with Desktop site turned on, and click ' + CFG.MENU + ' > PI: install update.' : 'Ask the PI to click ' + CFG.MENU + ' > PI: install update in the sheet, once.')) + ' Until then new features and syncing may fail; your entries stay on this phone.';
+}
+async function updateWorkbook() {
+  if (!navigator.onLine) { toast('Needs a signal'); return; }
+  modal('Updating the workbook…', el('p', { id: 'wbu-msg' }, 'Checking GitHub for a newer version. This takes up to a minute.'), [['Close', null]]);
+  try {
+    const x = await api({ op: 'self_update', token: S.cfg.token }, 120000), m = $('#wbu-msg');
+    const txt = !x.ok ? (/unknown|bad request|not authorised/.test(s_(x.error)) || !x.error ? 'This workbook is too old to update from the phone. Install once from the sheet: ' + CFG.MENU + ' > PI: install update.' : 'Not updated: ' + x.error)
+      : x.state === 'updated' ? 'Updated from ' + x.from + ' to ' + x.version + '.' + (x.note ? ' ' + x.note : '') : 'Already up to date (version ' + (x.version || '?') + ').';
+    if (m) m.textContent = txt; else toast(txt);
+    await sync(); render();
+  } catch (e) { const m = $('#wbu-msg'); if (m) m.textContent = 'No answer: ' + e.message; }
+}
 function wbBanner() { return wbBehind() ? el('div', { class: 'banner bad', id: 'wb-behind' }, wbBehindMsg()) : null; }
 async function sync() {
   if (!S || T.syncing) return;
@@ -1362,6 +1378,7 @@ function settingsScreen() {
           (x) => { if (!x) { render(); return; } const now = navNested().filter((y) => y !== t[0]); if (x === 'set') now.push(t[0]); setNested(now, x === 'set' ? t[1] + ' moved to Settings' : t[1] + ' is back in the bar'); })))));
     })(),
     el('div', { class: 'tiles' },
+      role() === 'pi' ? tile('t-wbup', 'Update the workbook', T.wb && T.wb.version ? 'now on ' + T.wb.version + '; checks itself every 30 min' : 'check GitHub now', updateWorkbook, 'settings') : null,
       role() === 'pi' ? tile('t-invite', 'Invite', 'a consultant or medical officer', inviteDialog, 'invite') : null,
       bioTile(),
       tile('t-update', 'Update app', 'check for a newer version', updateApp, 'update'),
