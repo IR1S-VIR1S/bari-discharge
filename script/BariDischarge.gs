@@ -35,8 +35,8 @@
  */
 
 const CFG = {
-  VERSION: '2.2',
-  SCHEMA_VER: 4,                      // 2: obstetric layout (G/P, weeks, co-morbid, operation date, Hb/TLC/PLT); 3: follow-up calendar and patient phone; 4: verification code
+  VERSION: '2.3',
+  SCHEMA_VER: 5,                      // 2: obstetric layout (G/P, weeks, co-morbid, operation date, Hb/TLC/PLT); 3: follow-up calendar and patient phone; 4: verification code; 5: husband or father (fh_rel)
   TZ: 'Asia/Karachi',
   MENU: 'Bari Discharge',
   DS_PREFIX: 'BH-',
@@ -46,6 +46,7 @@ const CFG = {
 };
 
 const SEX = [['M', 'Male'], ['F', 'Female']];
+const GREL = [['H', 'Husband'], ['F', 'Father']];   // whose name is in Husband's / Father's name; blank on older records
 const MARITAL = [['S', 'Single'], ['M', 'Married'], ['W', 'Widowed'], ['D', 'Divorced']];
 const RELIGION = [['I', 'Islam'], ['C', 'Christianity']];
 const STATUS = [['D', 'Draft'], ['F', 'Final']];
@@ -70,6 +71,7 @@ const SCHEMA = [{ tab: 'DISCHARGES', title: 'Obstetric discharge summaries', col
   col('date', 'Date', 'date'),
   col('name', 'Name', 'text'),
   col('father_husband', 'Husband\u2019s / Father\u2019s name', 'text'),
+  col('fh_rel', 'That name is her', 'code', { codes: GREL }),
   col('phone', 'Patient\u2019s mobile', 'phone'),
   col('age', 'Age', 'age'),
   col('sex', 'Sex', 'code', { codes: SEX }),
@@ -122,7 +124,7 @@ const STAFF_COLS = ['name', 'role', 'specialty', 'qualifications', 'phone'];
 const CERT_COLS = ['cert_no', 'cuid', 'ds_uid', 'ds_no', 'ctype', 'purpose', 'addressed_to', 'patient', 'title', 'guardian', 'age', 'admit_date', 'discharge_date', 'birth_date',
   'attendant', 'relation', 'from_date', 'to_date', 'exam_date', 'issued_on', 'show_dx', 'dx', 'advice', 'doctor', 'status', 'vcode', 'issued_by', 'issued_at', 'withdrawn_by', 'withdrawn_at', 'withdraw_reason',
   'destination', 'passport', 'allergies', 'pregnant', 'meds',
-  'cnic', 'id_mark', 'post', 'exam', 'outcome', 'restrictions'];
+  'cnic', 'id_mark', 'post', 'exam', 'outcome', 'restrictions', 'guardian_rel'];
 const CTYPES = [['R', 'Sick leave'], ['M', 'Maternity leave'], ['F', 'Fitness to resume'], ['A', 'Attendant'], ['T', 'Travel prescription'], ['E', 'Pre-employment fitness']];
 const CTITLE = { R: 'MEDICAL CERTIFICATE', M: 'MATERNITY LEAVE CERTIFICATE', F: 'CERTIFICATE OF FITNESS', A: 'ATTENDANT CERTIFICATE', T: 'TRAVEL PRESCRIPTION', E: 'PRE-EMPLOYMENT MEDICAL FITNESS CERTIFICATE' };
 const PURPOSES = [['W', 'Work'], ['S', 'School, college or university']];
@@ -293,8 +295,12 @@ function fuReminder_(row) {
 // amendment shows as out of date. The page shows only the details needed to compare with the paper (VERIFY_SHOW).
 const VERIFY_PAGE = 'https://ir1s-vir1s.github.io/bari-discharge/v.html';
 const VERIFY_SHOW = ['name', 'father_husband', 'age', 'admit_date', 'op_date', 'discharge_date', 'consultant', 'final_diagnoses'];
-const FP_KEYS = DCOLS.filter(function (c) { return c.type !== 'sys' && c.type !== 'vcode' && FU_KEYS.indexOf(c.key) < 0 && c.key !== 'mo_name'; }).map(function (c) { return c.key; });
-function printedText_(row) { return FP_KEYS.map(function (k) { return k + '=' + str_(row[k]).replace(/\r\n?/g, '\n').toUpperCase().replace(/\s+/g, ' '); }).join('\u001f'); }
+const FP_KEYS = DCOLS.filter(function (c) { return c.type !== 'sys' && c.type !== 'vcode' && FU_KEYS.indexOf(c.key) < 0 && c.key !== 'mo_name' && c.key !== 'fh_rel'; }).map(function (c) { return c.key; });
+function printedText_(row) { return FP_KEYS.concat(str_(row.fh_rel) ? ['fh_rel'] : []).map(function (k) { return k + '=' + str_(row[k]).replace(/\r\n?/g, '\n').toUpperCase().replace(/\s+/g, ' '); }).join('\u001f'); }
+// Husband's or father's name: the label and the linking word, from the title and the choice made (H or F). Blank choice: the older wording.
+function guardRel_(title, rel) { return /^(Mr|Master)$/.test(str_(title)) ? 'F' : code_(rel) === 'H' || code_(rel) === 'F' ? code_(rel) : ''; }
+function guardLabel_(title, rel) { const g = guardRel_(title, rel); return g === 'F' ? 'Father\u2019s name' : g === 'H' ? 'Husband\u2019s name' : /^(Ms|Miss)$/.test(str_(title)) ? 'Father\u2019s name' : 'Husband\u2019s / Father\u2019s name'; }
+function guardOf_(title, rel) { const g = guardRel_(title, rel), m = /^(Mr|Master)$/.test(str_(title)); return m ? ', son of ' : g === 'F' ? ', daughter of ' : g === 'H' ? ', wife of ' : /^(Ms|Miss)$/.test(str_(title)) ? ', daughter of ' : ', wife of '; }
 function vcodeShow_(c) { return str_(c).toUpperCase().replace(/(.{4})(?=.)/g, '$1-'); }       // 3F9A-01C2-77DE-B410
 function verifyUrl_(api, row, fp) { const m = /\/macros\/s\/([\w-]+)\/exec/.exec(str_(api)); return m && str_(row.vcode) ? VERIFY_PAGE + '#' + m[1] + '.' + row.vcode + '.' + fp : ''; }
 
@@ -323,7 +329,7 @@ function certPron_(c) { const m = /^(Mr|Master)$/.test(str_(c.title)); return { 
 // The certificate's body as paragraphs. Diagnosis appears only when the patient agreed (show_dx Y).
 function certText_(c) {
   const t = code_(c.ctype), P = certPron_(c), tl = str_(c.title) || 'Mrs', who = tl + ' ' + str_(c.patient);
-  const rel = str_(c.guardian) ? (/^(Mr|Master)$/.test(tl) ? ', son of ' : /^(Ms|Miss)$/.test(tl) ? ', daughter of ' : ', wife of ') + str_(c.guardian) : '';
+  const rel = str_(c.guardian) ? guardOf_(tl, c.guardian_rel) + str_(c.guardian) : '';
   const age = str_(c.age) ? ', aged ' + str_(c.age) + (/\d$/.test(str_(c.age)) ? ' years' : '') : '';
   const walk = certIsWalkin_(c);
   const stay = walk ? 'was examined by me at Bari Hospital on ' + dmy_(c.exam_date) : 'was admitted to Bari Hospital on ' + dmy_(c.admit_date) + ' and discharged on ' + dmy_(c.discharge_date);
@@ -487,7 +493,7 @@ function onOpen() {                      // used only when this file is pasted o
   m.addToUi();
 }
 // What the loader calls. Every entry point must be listed here.
-const RELEASE_NOTE = 'quick pre-employment certificate (normal findings and Fit pre-filled; height, weight and BP optional); pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
+const RELEASE_NOTE = 'husband\u2019s or father\u2019s name chosen on summaries and certificates (wife of / daughter of); quick pre-employment certificate (normal findings and Fit pre-filled; height, weight and BP optional); pre-employment medical fitness certificates (walk-in: CNIC, examination, investigations, fit, fit with restrictions or unfit; QR); travel prescriptions (RX numbers: a standby medicine kit with a customs letter, allergy and pregnancy checks, cautions, QR); search by number without BH- (also mobile); audit trail (old and new values, hash-chained); delete a summary from the phone (kept in DELETED); menu item to clear test records and start over; medical certificates (sick, maternity, fitness, attendant), also for walk-in patients; QR verification of final summaries; follow-up calendar (next visit, patient mobile, missed and rebook, WhatsApp reminder)';   // shown by "PI: install update"
 function exports_() {
   return { VERSION: CFG.VERSION, RELEASE_NOTE: RELEASE_NOTE, SCHEMA_VER: CFG.SCHEMA_VER, MENU: CFG.MENU, MENU_ITEMS: MENU_ITEMS,
     setup: setup, menuUsers: menuUsers, menuInvite: menuInvite, menuRevoke: menuRevoke, menuApproveQuick: menuApproveQuick, menuReset: menuReset, menuAuditCheck: menuAuditCheck, doGet: doGet, doPost: doPost };
@@ -1007,11 +1013,11 @@ function appVerify_(req) {
     const now = sha256_(certPrinted_(c)).slice(0, 8).toUpperCase(), cs = c.status === 'W' ? 'withdrawn' : fp && fp !== now ? 'amended' : 'valid';
     logIt_('', 'verify certificate: ' + cs, c.cert_no, '');
     const o = Object.assign(base, { state: cs, kind: 'certificate', what: c.ctype === 'T' ? 'travel prescription' : c.ctype === 'E' ? 'pre-employment medical fitness certificate' : codeLabel2_(CTYPES, c.ctype).toLowerCase() + ' certificate', ds_no: c.cert_no, finalised_on: c.issued_on, fp: now });
-    if (cs !== 'withdrawn' && c.ctype === 'E') o.details = [['Certificate', 'Pre-employment medical fitness'], ['Candidate', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], [/^(Mr|Ms|Miss)$/.test(c.title) ? 'Father’s name' : 'Husband’s / Father’s name', c.guardian],
+    if (cs !== 'withdrawn' && c.ctype === 'E') o.details = [['Certificate', 'Pre-employment medical fitness'], ['Candidate', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], [guardLabel_(c.title, c.guardian_rel), c.guardian],
       ['CNIC', c.cnic ? '*****-*******-' + c.cnic.slice(-1) + ' (last digit)' : ''], ['Post', c.post], ['Employer', c.addressed_to], ['Examined on', dmy_(c.exam_date)], ['Result', codeLabel2_(PE_OUTCOME, c.outcome) + (c.outcome === 'R' && c.restrictions ? ': ' + c.restrictions : '')], ['Issued on', dmy_(c.issued_on)], ['Doctor', c.doctor]].filter(function (p) { return p[1]; });
     else if (cs !== 'withdrawn' && c.ctype === 'T') o.details = [['Document', 'Travel prescription'], ['Patient', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], ['Passport', c.passport ? '****' + c.passport.slice(-4) : ''], ['Travelling to', c.destination],
       ['Travel dates', c.from_date ? dmy_(c.from_date) + (c.to_date ? ' to ' + dmy_(c.to_date) : '') : ''], ['Allergies', c.allergies], ['Medicines', rxMeds_(c).map(function (m) { return m[0] + ', quantity ' + m[3]; }).join('; ')], ['Issued on', dmy_(c.issued_on)], ['Doctor', c.doctor]].filter(function (p) { return p[1]; });
-    else if (cs !== 'withdrawn') o.details = [['Certificate', CTITLE[c.ctype] ? CTITLE[c.ctype].charAt(0) + CTITLE[c.ctype].slice(1).toLowerCase() : ''], ['Patient', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], [/^(Mr|Master|Ms|Miss)$/.test(c.title) ? 'Father’s name' : 'Husband’s / Father’s name', c.guardian], c.ds_uid ? null : ['Seen as', 'Outpatient (walk-in) on ' + dmy_(c.exam_date)],
+    else if (cs !== 'withdrawn') o.details = [['Certificate', CTITLE[c.ctype] ? CTITLE[c.ctype].charAt(0) + CTITLE[c.ctype].slice(1).toLowerCase() : ''], ['Patient', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age : '')], [guardLabel_(c.title, c.guardian_rel), c.guardian], c.ds_uid ? null : ['Seen as', 'Outpatient (walk-in) on ' + dmy_(c.exam_date)],
       c.ctype === 'A' ? ['Attendant', c.attendant + (c.relation ? ' (' + c.relation + ')' : '')] : null, c.ctype === 'F' ? ['Fit to resume from', dmy_(c.from_date)] : ['Period', dmy_(c.from_date) + ' to ' + dmy_(c.to_date) + ' (' + certDays_(c) + ' days)'],
       c.ctype === 'R' || c.ctype === 'M' ? ['May resume on', dmy_(isoFromDay_(dayNo_(c.to_date) + 1))] : null, ['For', codeLabel2_(PURPOSES, c.purpose)], c.addressed_to ? ['Addressed to', c.addressed_to] : null,
       ['Issued on', dmy_(c.issued_on)], ['Doctor', c.doctor], c.show_dx === 'Y' ? ['Diagnosis', c.dx] : null].filter(function (p) { return p && p[1]; });
@@ -1024,7 +1030,7 @@ function appVerify_(req) {
   const state = r.status !== 'F' ? 'withdrawn' : fp && fp !== now ? 'amended' : 'valid';
   logIt_('', 'verify: ' + state, r.ds_no, '');
   const out = Object.assign(base, { state: state, kind: 'summary', what: 'discharge summary', ds_no: r.ds_no, finalised_on: str_(r.finalised_at).slice(0, 10), fp: now });
-  if (state !== 'withdrawn') { out.details = VERIFY_SHOW.map(function (k) { const c = colOf_(k); return [c.label, c.type === 'date' ? str_(r[k]).split('-').reverse().join('-') : str_(r[k])]; }).filter(function (p) { return p[1]; }); out.gp = gpLine_(r); }
+  if (state !== 'withdrawn') { out.details = VERIFY_SHOW.map(function (k) { const c = colOf_(k); return [k === 'father_husband' ? guardLabel_('', r.fh_rel) : c.label, c.type === 'date' ? str_(r[k]).split('-').reverse().join('-') : str_(r[k])]; }).filter(function (p) { return p[1]; }); out.gp = gpLine_(r); }
   return out;
 }
 
@@ -1044,7 +1050,7 @@ function certIssue_(u, req) {
       const cons = readRows_(ss.getSheetByName('STAFF'), STAFF_COLS).filter(function (x) { return x.role.toLowerCase() !== 'mo' && x.name; }), key = function (n) { return str_(n).toLowerCase().replace(/^dr\.?\s*/, '').replace(/[^a-z]/g, ''); };
       const doc = cons.filter(function (x) { return key(x.name) === key(v.doctor); })[0];
       if (!doc) return { ok: false, error: 'choose a consultant from the STAFF list' };
-      c = { cuid: cuid, ds_uid: '', ds_no: '', ctype: t, purpose: code_(v.purpose) === 'S' ? 'S' : 'W', addressed_to: str_(v.addressed_to), patient: str_(v.patient).replace(/\s+/g, ' '), title: str_(v.title), guardian: str_(v.guardian).replace(/\s+/g, ' '), age: str_(v.age),
+      c = { cuid: cuid, ds_uid: '', ds_no: '', ctype: t, purpose: code_(v.purpose) === 'S' ? 'S' : 'W', addressed_to: str_(v.addressed_to), patient: str_(v.patient).replace(/\s+/g, ' '), title: str_(v.title), guardian: str_(v.guardian).replace(/\s+/g, ' '), guardian_rel: guardRel_(v.title, v.guardian_rel), age: str_(v.age),
         admit_date: '', discharge_date: '', birth_date: t === 'M' && dayNo_(v.birth_date) !== null ? str_(v.birth_date) : '', attendant: '', relation: '', from_date: str_(v.from_date), to_date: t === 'F' ? str_(v.from_date) : str_(v.to_date), exam_date: str_(v.exam_date),
         issued_on: todayIso_(), show_dx: code_(v.show_dx) === 'Y' && t !== 'T' ? 'Y' : 'N', dx: code_(v.show_dx) === 'Y' && t !== 'T' ? str_(v.dx) : '', advice: t === 'T' ? '' : str_(v.advice), doctor: doc.name, status: 'I' };
     } else {
@@ -1052,7 +1058,7 @@ function certIssue_(u, req) {
     if (!r) return { ok: false, error: 'that summary is not in the workbook yet; sync first' };
     if (r.status !== 'F') return { ok: false, error: 'certificates are issued from final summaries only' };
     const doc = str_(r.consultant) || str_(req.by);
-    c = { cuid: cuid, ds_uid: r.uid, ds_no: r.ds_no, ctype: t, purpose: code_(v.purpose) === 'S' ? 'S' : 'W', addressed_to: str_(v.addressed_to), patient: r.name, title: code_(r.marital) === 'S' ? 'Ms' : 'Mrs', guardian: r.father_husband, age: r.age,
+    c = { cuid: cuid, ds_uid: r.uid, ds_no: r.ds_no, ctype: t, purpose: code_(v.purpose) === 'S' ? 'S' : 'W', addressed_to: str_(v.addressed_to), patient: r.name, title: code_(r.marital) === 'S' ? 'Ms' : 'Mrs', guardian: r.father_husband, guardian_rel: guardRel_('Mrs', r.fh_rel), age: r.age,
       admit_date: r.admit_date, discharge_date: r.discharge_date, birth_date: /deliver|caesarean|birth/i.test(r.final_diagnoses + ' ' + r.course) ? r.op_date : '',
       attendant: t === 'A' ? str_(v.attendant) : '', relation: t === 'A' ? str_(v.relation) : '', from_date: str_(v.from_date), to_date: t === 'F' ? str_(v.from_date) : str_(v.to_date), exam_date: str_(v.exam_date),
       issued_on: todayIso_(), show_dx: code_(v.show_dx) === 'Y' && t !== 'A' && t !== 'T' ? 'Y' : 'N', dx: code_(v.show_dx) === 'Y' && t !== 'A' && t !== 'T' ? str_(v.dx) : '', advice: t === 'A' || t === 'T' ? '' : str_(v.advice), doctor: doc, status: 'I' };

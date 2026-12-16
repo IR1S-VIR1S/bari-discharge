@@ -4,7 +4,7 @@
  * logic.js, which build.js copies from the workbook script itself, so phone and sheet always agree. */
 'use strict';
 const APP_VERSION = '1.7';
-const BUILD_ID = 'ac79c1fc965d';
+const BUILD_ID = 'f1d5da32b7a6';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const PBKDF2_ROUNDS = 210000;
 let S = null;          // decrypted state: { cfg, server, outbox, lastSync, usage }
@@ -568,7 +568,7 @@ function listScreen() {
 // ------------------------------------------------------------------ the summary form
 function newSummary(from) {
   const uid = rid(), v = { status: 'D', date: dayIso(0), discharge_date: dayIso(0), op_date: dayIso(1), sex: 'F', marital: 'M' };
-  if (from) ['name', 'father_husband', 'age', 'sex', 'marital', 'religion', 'gravida', 'para', 'comorbid'].forEach((k) => { v[k] = s_(from[k]); });
+  if (from) ['name', 'father_husband', 'fh_rel', 'age', 'sex', 'marital', 'religion', 'gravida', 'para', 'comorbid'].forEach((k) => { v[k] = s_(from[k]); });
   const def = defaultTemplate();
   if (def) SECTIONS.forEach((k) => { if (s_(def[k])) v[k] = def[k]; });
   if (role() === 'consultant') v.consultant = S.cfg.name;
@@ -594,7 +594,7 @@ function formScreen(p) {
   return el('div', { class: 'page form' }, topBar(F.isNew ? 'New summary' : (v.ds_no || 'Summary'), { back: true }),
     el('main', null, banner, tmpl,
       el('section', { class: 'card' }, el('h2', null, 'Patient'),
-        textField('name', set, { cap: 'words' }), textField('father_husband', set, { cap: 'words' }),
+        textField('name', set, { cap: 'words' }), textField('father_husband', set, { cap: 'words' }), codeField('fh_rel', set),
         textField('age', set, { mode: 'numeric', ph: 'years' }),
         phoneField(set),
         codeField('marital', set), codeField('religion', set)),
@@ -776,7 +776,7 @@ function viewScreen(p) {
   const r = record(p.uid);
   if (!r) return el('div', { class: 'page' }, topBar('Summary', { back: true }), el('main', null, el('p', null, 'Not on this phone any more.')));
   const c = pendingOf(p.uid), final = r.status === 'F', editable = !final || can('finalise');
-  const line = (k) => (s_(r[k]) ? el('div', { class: 'kv' }, el('span', { class: 'k' }, colDef(k).label), el('span', { class: 'v' }, colDef(k).codes ? codeLabel_(k, r[k]) : colDef(k).type === 'date' ? dmy(r[k]) : r[k])) : null);
+  const line = (k) => (s_(r[k]) ? el('div', { class: 'kv' }, el('span', { class: 'k' }, k === 'father_husband' ? guardLabel_('', r.fh_rel) : colDef(k).label), el('span', { class: 'v' }, colDef(k).codes ? codeLabel_(k, r[k]) : colDef(k).type === 'date' ? dmy(r[k]) : r[k])) : null);
   return el('div', { class: 'page' }, topBar(r.ds_no || 'New summary', { back: true }),
     el('main', null,
       c && c.status === 'conflict' ? conflictCard(c) : null,
@@ -1107,7 +1107,7 @@ function certScreen(p) {
     const mine = ((S.server && S.server.staff) || []).filter((x) => x.role === 'consultant' && normName(x.name) === normName(S.cfg.name))[0];
     T.cert = { key, cuid: rid(), v: walk
       ? { ctype: 'R', purpose: 'W', title: 'Mrs', patient: '', guardian: '', age: '', exam_date: today, from_date: today, to_date: '', show_dx: 'N', dx: '', advice: '', addressed_to: '', birth_date: '', doctor: mine ? mine.name : '' }
-      : { ctype: 'R', purpose: 'W', from_date: s_(r.admit_date), to_date: '', exam_date: s_(r.discharge_date), show_dx: 'N', dx: s_(r.final_diagnoses).split('\n')[0], advice: '', attendant: s_(r.father_husband), relation: 'Husband', addressed_to: '' } };
+      : { ctype: 'R', purpose: 'W', from_date: s_(r.admit_date), to_date: '', exam_date: s_(r.discharge_date), show_dx: 'N', dx: s_(r.final_diagnoses).split('\n')[0], advice: '', attendant: s_(r.father_husband), relation: r.fh_rel === 'F' ? 'Father' : 'Husband', addressed_to: '' } };
     Object.assign(T.cert.v, { destination: '', passport: '', allergies: '', pregnant: 'N', kit: rxKit(), cnic: '', id_mark: '', post: '', outcome: '', restrictions: '', pe: peBlank() });
     T.peOpen = false;
     if (p.pe) Object.assign(T.cert.v, { ctype: 'E', title: 'Mr' }, p.quick ? { quick: true, outcome: 'F' } : {});
@@ -1117,7 +1117,7 @@ function certScreen(p) {
   const birth = walk ? s_(v.birth_date) : /deliver|caesarean|birth/i.test(s_(r.final_diagnoses) + ' ' + s_(r.course)) ? s_(r.op_date) : '';
   const again = () => { const yy = window.scrollY; render(); window.scrollTo(0, yy); };
   const preview = el('div', { class: 'certprev', id: 'cert-prev' }), msg = el('div', { class: 'msg', id: 'cert-msg' });
-  const draft = () => Object.assign(walk ? { cert_no: 'MC-new', ds_uid: '', issued_on: today } : { cert_no: 'MC-new', ds_uid: r.uid, patient: r.name, title: code_(r.marital) === 'S' ? 'Ms' : 'Mrs', guardian: r.father_husband, age: r.age, admit_date: adm, discharge_date: dis, birth_date: birth, issued_on: today, doctor: r.consultant }, v,
+  const draft = () => Object.assign(walk ? { cert_no: 'MC-new', ds_uid: '', issued_on: today } : { cert_no: 'MC-new', ds_uid: r.uid, patient: r.name, title: code_(r.marital) === 'S' ? 'Ms' : 'Mrs', guardian: r.father_husband, guardian_rel: guardRel_('Mrs', r.fh_rel), age: r.age, admit_date: adm, discharge_date: dis, birth_date: birth, issued_on: today, doctor: r.consultant }, v,
     v.ctype === 'F' ? { to_date: v.from_date } : {}, v.ctype === 'A' ? { show_dx: 'N', advice: '' } : {}, walk && v.ctype !== 'M' ? { birth_date: '' } : {}, { meds: v.ctype === 'T' ? rxMedsOf(v.kit) : '', exam: v.ctype === 'E' ? peExamOf(v.pe) : '' });
   function paintCert() { const c = draft(), bad = certProblems_(c); const ps = certText_(c).map((t) => el('p', null, t)); if (c.ctype === 'E') ps.splice(1, 0, el('p', { class: 'rxline' }, peFindings_(c).map((x) => x[0] + ': ' + x[1]).join('; ') + '.')); preview.replaceChildren(...ps, ...(c.ctype === 'T' ? rxLines_(c).map((t) => el('p', { class: 'rxline' }, t)).concat(rxCautions_(c).map((t) => el('p', { class: 'small muted' }, '• ' + t))) : [])); msg.textContent = bad ? 'To issue: ' + bad : ''; }
   const set = (k, x, redraw) => { v[k] = x; if (redraw) again(); else paintCert(); };
@@ -1130,6 +1130,8 @@ function certScreen(p) {
   const span = (days) => el('div', { class: 'chips', id: 'c-span' }, days.map((n) => el('button', { class: 'chip', type: 'button', onclick: () => { if (dayNo_(v.from_date) === null) { toast('Choose the first day'); return; } set('to_date', addDays_(v.from_date, n - 1), true); } }, n + (n === 1 ? ' day' : ' days'))));
   const input = (k, id, o) => { const i = el(o.area ? 'textarea' : 'input', Object.assign({ id, value: v[k] || '' }, o.area ? { rows: '2' } : { type: 'text', maxlength: o.max || '120' }, o.ph ? { placeholder: o.ph } : {}, o.cap ? { autocapitalize: o.cap } : {}, o.mode ? { inputmode: o.mode } : {})); i.addEventListener('input', () => set(k, i.value)); return i; };
   const t = v.ctype, male = /^(Mr|Master)$/.test(v.title || ''), she = male ? 'he' : 'she';
+  if (walk && !male && !v.guardian_rel) v.guardian_rel = /^(Ms|Miss)$/.test(v.title) ? 'F' : 'H';
+  const gRel = walk ? guardRel_(v.title, v.guardian_rel) : guardRel_('Mrs', r.fh_rel);
   const kinds = walk ? CTYPES.filter((x) => x[0] !== 'A' && !(male && x[0] === 'M')) : CTYPES.filter((x) => x[0] !== 'E');
   const exam = s_(v.exam_date) || today;
   const starts = walk ? [['Day of examination', exam], ['Day before', addDays_(exam, -1)], ['2 days before', addDays_(exam, -2)]] : [['Date of admission', adm], ['Date of operation', s_(r.op_date)], ['Date of discharge', dis], ['Today', today]];
@@ -1137,9 +1139,10 @@ function certScreen(p) {
   const consultants = ((S.server && S.server.staff) || []).filter((x) => x.role === 'consultant');
   return el('div', { class: 'page form' }, topBar(t === 'E' ? 'Pre-employment fitness' : t === 'T' ? 'Travel prescription' : walk ? 'Walk-in certificate' : 'Issue a certificate', { back: true }), el('main', null,
     walk ? el('div', { class: 'card', id: 'c-patient' }, el('h2', null, 'Patient'),
-      el('div', { class: 'lab' }, 'Title'), chipRow('title', TITLES.map((x) => [x, x]), v.title, (x) => { v.title = x || 'Mrs'; if (/^(Mr|Master)$/.test(v.title) && v.ctype === 'M') v.ctype = 'R'; again(); }),
+      el('div', { class: 'lab' }, 'Title'), chipRow('title', TITLES.map((x) => [x, x]), v.title, (x) => { v.title = x || 'Mrs'; v.guardian_rel = ''; if (/^(Mr|Master)$/.test(v.title) && v.ctype === 'M') v.ctype = 'R'; again(); }),
       el('label', { class: 'lab', for: 'c-name' }, 'Name'), input('patient', 'c-name', { max: '60', cap: 'words', ph: 'as on her or his ID card or school record' }),
-      el('label', { class: 'lab', for: 'c-guard' }, male || /^(Ms|Miss)$/.test(v.title) ? 'Father’s name' : 'Husband’s name'), input('guardian', 'c-guard', { max: '60', cap: 'words' }),
+      male ? null : el('div', { class: 'chips', id: 'c-grel' }, [['H', 'Husband’s name'], ['F', 'Father’s name']].map((g) => el('button', { class: 'chip' + (gRel === g[0] ? ' on' : ''), type: 'button', 'data-v': g[0], onclick: () => set('guardian_rel', g[0], true) }, g[1]))),
+      el('label', { class: 'lab', for: 'c-guard' }, guardLabel_(v.title, gRel)), input('guardian', 'c-guard', { max: '60', cap: 'words' }),
       el('label', { class: 'lab', for: 'c-age' }, 'Age'), input('age', 'c-age', { max: '12', mode: 'numeric', ph: 'years' }),
       el('div', { class: 'lab' }, 'Consultant'), chipRow('doctor', consultants.map((x) => [x.name, x.name]), v.doctor, (x) => set('doctor', x || v.doctor, true)),
       date('exam_date', 'Date of examination', [['Today', today], ['Yesterday', addDays_(today, -1)]]))
@@ -1232,7 +1235,7 @@ function rxCards(v, o) {
   // From a summary the prescription is for the patient; her husband (or anyone travelling with her) gets his own, issued as a walk-in with his details filled in.
   const r = o.r, forWho = r ? el('div', { class: 'card', id: 'rx-for' }, el('h2', null, 'Prescription for'),
     el('div', { class: 'chips' }, el('button', { class: 'chip on', type: 'button' }, 'The patient: ' + r.name),
-      el('button', { class: 'chip', type: 'button', id: 'rx-for-husband', onclick: () => go('cert', { walk: true, rx: true, for: r.uid + ':h', pre: { title: 'Mr', patient: s_(r.father_husband), guardian: '', age: '', doctor: s_(r.consultant), destination: s_(v.destination), from_date: s_(v.from_date), to_date: s_(v.to_date) } }) }, 'Her husband' + (s_(r.father_husband) ? ': ' + s_(r.father_husband) : '')),
+      el('button', { class: 'chip', type: 'button', id: 'rx-for-husband', onclick: () => go('cert', { walk: true, rx: true, for: r.uid + ':h', pre: { title: 'Mr', patient: s_(r.father_husband), guardian: '', age: '', doctor: s_(r.consultant), destination: s_(v.destination), from_date: s_(v.from_date), to_date: s_(v.to_date) } }) }, (r.fh_rel === 'F' ? 'Her father' : 'Her husband') + (s_(r.father_husband) ? ': ' + s_(r.father_husband) : '')),
       el('button', { class: 'chip', type: 'button', id: 'rx-for-other', onclick: () => go('cert', { walk: true, rx: true, for: r.uid + ':o', pre: { title: 'Mr', patient: '', guardian: '', doctor: s_(r.consultant), destination: s_(v.destination), from_date: s_(v.from_date), to_date: s_(v.to_date) } }) }, 'Someone else travelling')),
     el('div', { class: 'hint' }, 'Each traveller gets a prescription in their own name. Husband or someone else opens a separate form (a man, woman or child).')) : null;
   const DEST = ['Saudi Arabia (Umrah)', 'Saudi Arabia (Hajj)', 'United Arab Emirates', 'United Kingdom', 'Northern Pakistan'];
@@ -1499,7 +1502,7 @@ function buildPdf(r, imgs) {
   if (r._cert && r._cert.ctype === 'T') {                // a travel prescription: patient and journey, the letter, the medicines table, cautions, the personal-use note
     const c = r._cert;
     const cell = (x, yy, w, label, val) => { ops.push('q 0.72 G 0.7 w'); rect(x, yy - 32, w, 32); ops.push('Q'); Tk(x + 6, yy - 11, label, 7, true, GREY); T_(x + 6, yy - 24.5, wrap(val, 10.5, w - 12)[0] || '', 10.5, false); };
-    const rows3 = [[[0.4, 'PATIENT', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, /^(Mr|Master|Ms|Miss)$/.test(c.title) ? 'FATHER’S NAME' : 'HUSBAND’S / FATHER’S NAME', c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]],
+    const rows3 = [[[0.4, 'PATIENT', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, guardLabel_(c.title, c.guardian_rel).toUpperCase(), c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]],
       [[0.3, 'TRAVELLING TO', c.destination], [0.24, 'TRAVEL DATES', c.from_date ? dmy_(c.from_date) + (c.to_date ? ' to ' + dmy_(c.to_date) : '') : ''], [0.16, 'PASSPORT NO.', c.passport], [0.3, 'KNOWN ALLERGIES', c.allergies]]];
     rows3.forEach((row) => { let x = M; row.forEach((b) => { cell(x, y, b[0] * CW, b[1], b[2] || ''); x += b[0] * CW; }); y -= 32; });
     y -= 22; T_(M, y, 'To whom it may concern', 10.5, true); y -= 18;
@@ -1540,7 +1543,7 @@ function buildPdf(r, imgs) {
   } else if (r._cert && r._cert.ctype === 'E') {         // pre-employment fitness: candidate and CNIC, the letter, the findings in two columns, the result, the note
     const c = r._cert, f = peFindings_(c);
     const cell = (x, yy, w, label, val) => { ops.push('q 0.72 G 0.7 w'); rect(x, yy - 32, w, 32); ops.push('Q'); Tk(x + 6, yy - 11, label, 7, true, GREY); T_(x + 6, yy - 24.5, wrap(val, 10.5, w - 12)[0] || '', 10.5, false); };
-    [[[0.4, 'CANDIDATE', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, /^(Mr|Ms|Miss)$/.test(c.title) ? 'FATHER’S NAME' : 'HUSBAND’S / FATHER’S NAME', c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]],
+    [[[0.4, 'CANDIDATE', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, guardLabel_(c.title, c.guardian_rel).toUpperCase(), c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]],
       [[0.3, 'CNIC / B-FORM NO.', c.cnic], [0.48, 'POST APPLIED FOR', c.post || '-'], [0.22, 'EXAMINED ON', dmy_(c.exam_date)]]]
       .forEach((row) => { let x = M; row.forEach((b) => { cell(x, y, b[0] * CW, b[1], b[2] || ''); x += b[0] * CW; }); y -= 32; });
     y -= 22; T_(M, y, s_(c.addressed_to) ? 'To: ' + c.addressed_to : 'To whom it may concern', 10.5, true); y -= 18;
@@ -1573,7 +1576,7 @@ function buildPdf(r, imgs) {
     const c = r._cert, n = certDays_(c);
     const cell = (x, yy, w, label, val) => { ops.push('q 0.72 G 0.7 w'); rect(x, yy - 32, w, 32); ops.push('Q'); Tk(x + 6, yy - 11, label, 7, true, GREY); T_(x + 6, yy - 24.5, wrap(val, 10.5, w - 12)[0] || '', 10.5, false); };
     const boxes = c.ctype === 'A' ? [[0.4, 'ATTENDANT', c.attendant + (c.relation ? ' (' + c.relation + ')' : '')], [0.38, 'PATIENT', (c.title ? c.title + ' ' : '') + c.patient], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]]
-      : [[0.4, 'PATIENT', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, /^(Mr|Master|Ms|Miss)$/.test(c.title) ? 'FATHER’S NAME' : 'HUSBAND’S / FATHER’S NAME', c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]];
+      : [[0.4, 'PATIENT', (c.title ? c.title + ' ' : '') + c.patient + (c.age ? ', ' + c.age + (/\d$/.test(c.age) ? ' y' : '') : '')], [0.38, guardLabel_(c.title, c.guardian_rel).toUpperCase(), c.guardian], [0.22, 'DATE OF ISSUE', dmy_(c.issued_on)]];
     let x = M; boxes.forEach((b) => { cell(x, y, b[0] * CW, b[1], b[2] || ''); x += b[0] * CW; }); y -= 32;
     const per = c.ctype === 'F' ? [[0.4, 'FIT TO RESUME FROM', dmy_(c.from_date)], [0.38, 'FOR', codeLabel2_(PURPOSES, c.purpose)], [0.22, c.ds_no ? 'SUMMARY NO.' : 'SEEN IN OPD ON', c.ds_no || dmy_(c.exam_date)]]
       : [[0.2, 'FROM', dmy_(c.from_date)], [0.2, 'TO', dmy_(c.to_date)], [0.18, 'DAYS', String(n)], [0.2, c.ctype === 'A' ? 'FOR' : 'MAY RESUME ON', c.ctype === 'A' ? codeLabel2_(PURPOSES, c.purpose) : dmy_(isoFromDay_(dayNo_(c.to_date) + 1))], [0.22, c.ds_no ? 'SUMMARY NO.' : 'SEEN IN OPD ON', c.ds_no || dmy_(c.exam_date)]];
@@ -1595,7 +1598,7 @@ function buildPdf(r, imgs) {
     const code = (k) => (s_(r[k]) ? codeLabel_(k, r[k]) : '');
     const gp = (s_(r.gravida) || s_(r.para)) ? 'G' + (s_(r.gravida) || '?') + ' P' + (s_(r.para) || '?') : '';
     const rows = [
-      [[0.58, 'NAME', r.name], [0.42, 'HUSBAND\u2019S / FATHER\u2019S NAME', r.father_husband]],
+      [[0.58, 'NAME', r.name], [0.42, guardLabel_('', r.fh_rel).toUpperCase(), r.father_husband]],
       [[0.12, 'AGE', r.age], [0.14, 'GRAVIDA / PARA', gp], [0.16, 'GESTATION', s_(r.gest_weeks) ? r.gest_weeks + ' weeks' : ''], [0.18, 'MARITAL STATUS', code('marital')], [0.18, 'RELIGION', code('religion')], [0.22, 'DATE', dmy(r.date)]],
       [[0.2, 'DATE OF ADMISSION', dmy(r.admit_date)], [0.2, 'DATE OF OPERATION', dmy(r.op_date)], [0.2, 'DATE OF DISCHARGE', dmy(r.discharge_date)], [0.4, 'CONSULTANT', r.consultant]]
     ];
