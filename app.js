@@ -4,7 +4,7 @@
  * logic.js, which build.js copies from the workbook script itself, so phone and sheet always agree. */
 'use strict';
 const APP_VERSION = '1.7';
-const BUILD_ID = 'f1d5da32b7a6';
+const BUILD_ID = 'c1d9c33107e2';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const PBKDF2_ROUNDS = 210000;
 let S = null;          // decrypted state: { cfg, server, outbox, lastSync, usage }
@@ -286,7 +286,7 @@ function render() {
   else {
     const c = cur();
     page = c.name === 'form' ? formScreen(c.p) : c.name === 'view' ? viewScreen(c.p) : c.name === 'list' ? listScreen() : c.name === 'settings' ? settingsScreen()
-      : c.name === 'buttons' ? buttonsScreen() : c.name === 'fu' ? fuScreen() : c.name === 'cert' ? certScreen(c.p) : c.name === 'certs' ? certsScreen() : homeScreen();
+      : c.name === 'buttons' ? buttonsScreen() : c.name === 'fu' ? fuScreen() : c.name === 'cert' ? certScreen(c.p) : c.name === 'certs' ? certsScreen() : c.name === 'certpdf' ? certPdfScreen(c.p) : homeScreen();
   }
   const f = KEY && S ? fabFor() : null;
   if (f) { page.classList.add('has-fab'); page.append(f); }
@@ -1063,7 +1063,7 @@ function certLine(c, who) {
   const t = codeLabel2_(CTYPES, c.ctype), per = c.ctype === 'E' ? (c.post ? c.post + ' | ' : '') + codeLabel2_(PE_OUTCOME, c.outcome) + ', examined ' + dmy(c.exam_date) : c.ctype === 'T' ? c.destination + (c.from_date ? ', ' + dmy(c.from_date) + (c.to_date ? ' to ' + dmy(c.to_date) : '') : '') + ' | ' + rxMeds_(c).length + ' medicines' : c.ctype === 'F' ? 'from ' + dmy(c.from_date) : dmy(c.from_date) + ' to ' + dmy(c.to_date) + ' (' + certDays_(c) + ' days)';
   return el('div', { class: 'certrow' + (c.status === 'W' ? ' gone' : ''), 'data-cert': c.cert_no },
     el('div', { class: 'main' }, el('b', null, c.cert_no + '  ' + t), who ? el('div', null, (c.title ? c.title + ' ' : '') + c.patient + (c.ds_no ? ' (' + c.ds_no + ')' : ' (walk-in)')) : null, el('div', { class: 'small muted' }, 'Issued ' + dmy(c.issued_on) + ' | ' + per + (c.ctype === 'A' ? ' | ' + c.attendant : '') + (c.status === 'W' ? ' | withdrawn: ' + c.withdraw_reason : ''))),
-    el('button', { class: 'chip', type: 'button', onclick: () => shareCert(c) }, 'PDF'),
+    el('button', { class: 'chip', type: 'button', onclick: () => go('certpdf', { cert: c.cert_no }) }, 'PDF'),
     c.status !== 'W' && can('certify') ? el('button', { class: 'chip', type: 'button', onclick: () => withdrawCert(c) }, 'Withdraw') : null);
 }
 function certCard(r) {
@@ -1072,6 +1072,40 @@ function certCard(r) {
     list.length ? list.map(certLine) : el('p', { class: 'muted small' }, 'None issued. Sick leave, maternity leave, fitness to resume and attendant certificates are issued with the Certificate button at the bottom.'),);
 }
 const certDoc = (c) => ({ _cert: c, status: c.status === 'W' ? 'W' : 'F', ds_no: c.cert_no, name: c.patient, consultant: c.doctor, vcode: c.vcode });
+// The certificate's PDF on its own screen. It is made first; the buttons then hand the finished file over in the same tap,
+// because iPhones refuse to open the share sheet once a tap has been followed by slow work (which is why an automatic share after issuing showed nothing).
+function certPdfScreen(p) {
+  const c = ((S.server && S.server.certs) || []).filter((x) => x.cert_no === p.cert)[0];
+  if (!c) return el('div', { class: 'page' }, topBar('Certificate', { back: true }), el('main', null, el('p', null, 'This certificate is not on this phone.')));
+  const key = c.cert_no + c.status + (c.withdrawn_at || '');
+  if (!T.pdf || T.pdf.key !== key) {
+    if (T.pdf && T.pdf.url) URL.revokeObjectURL(T.pdf.url);
+    T.pdf = { key, busy: true };
+    (async () => {
+      try {
+        const r = certDoc(c), bytes = buildPdf(r, await pdfImages(r));
+        const name = (c.cert_no + ' ' + c.patient + ' ' + codeLabel2_(CTYPES, c.ctype)).replace(/[^\w .-]+/g, '').trim() + '.pdf';
+        const file = new File([bytes], name, { type: 'application/pdf' });
+        Object.assign(T.pdf, { busy: false, file, name, url: URL.createObjectURL(file) }); T.lastPdf = bytes;
+      } catch (e) { Object.assign(T.pdf, { busy: false, error: e.message }); }
+      if (cur().name === 'certpdf') render();
+    })();
+  }
+  const P = T.pdf, ios = /iP(hone|ad|od)/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const share = () => {
+    if (navigator.canShare && navigator.canShare({ files: [P.file] })) navigator.share({ files: [P.file], title: P.name }).catch((e) => { if (e.name !== 'AbortError') toast('Could not open the share sheet: use Open PDF'); });
+    else { const a = el('a', { href: P.url, download: P.name }); document.body.append(a); a.click(); a.remove(); }
+  };
+  return el('div', { class: 'page' }, topBar(c.cert_no, { back: true }), el('main', null,
+    el('section', { class: 'card', id: 'pdf-card' }, el('h2', null, codeLabel2_(CTYPES, c.ctype) + (c.status === 'W' ? ' (withdrawn)' : '')), el('div', null, (c.title ? c.title + ' ' : '') + c.patient),
+      P.busy ? el('p', { class: 'muted', id: 'pdf-wait' }, 'Making the PDF…') : P.error ? el('p', { class: 'banner bad' }, 'Could not make the PDF: ' + P.error) : [
+        el('button', { class: 'btn primary', type: 'button', id: 'pdf-share', onclick: share }, icon('certplus'), ios ? ' Print, save or send' : ' Share or save'),
+        el('a', { class: 'btn', id: 'pdf-open', href: P.url, target: '_blank', rel: 'noopener' }, 'Open PDF'),
+        el('a', { class: 'btn', id: 'pdf-save', href: P.url, download: P.name }, 'Download'),
+        el('div', { class: 'hint' }, ios ? 'To print: Print, save or send, then Print, then choose the printer (AirPrint). Save to Files keeps a copy.' : 'To print: Open PDF, then the menu (⋮) and Print. Or Share to WhatsApp or the printer’s app.'),
+        navigator.pdfViewerEnabled || ios ? el('div', { class: 'pdfwrap' }, el('object', { data: P.url, type: 'application/pdf', class: 'pdfview', id: 'pdf-view' }, el('p', { class: 'small muted pdfno' }, 'A preview cannot be shown inside the app on this phone. Open PDF shows it in full.'))) : null]),
+    c.status === 'W' ? el('p', { class: 'banner bad' }, 'Withdrawn: ' + (c.withdraw_reason || '') + '. The QR on this paper shows it as withdrawn.') : null));
+}
 async function shareCert(c) {
   try {
     const r = certDoc(c), bytes = buildPdf(r, await pdfImages(r));
@@ -1179,8 +1213,7 @@ function certScreen(p) {
         api({ op: 'cert_issue', token: S.cfg.token, cuid: T.cert.cuid, values: vals, by: S.cfg.name }).then(async (x) => {
           if (!x.ok) { toast(x.error); render(); return; }
           S.server.certs = (S.server.certs || []).filter((y) => y.cert_no !== x.cert.cert_no).concat([x.cert]);
-          await saveState(); T.cert = null; T.nav.pop(); render(); toast(x.cert.cert_no + ' issued');
-          shareCert(x.cert);
+          await saveState(); T.cert = null; T.nav.pop(); go('certpdf', { cert: x.cert.cert_no }); toast(x.cert.cert_no + ' issued');
         }).catch((e) => { toast('Not issued: ' + e.message); render(); });
       }, 'primary']]);
     } }, icon('certplus'), t === 'T' ? ' Issue prescription' : ' Issue certificate')));
